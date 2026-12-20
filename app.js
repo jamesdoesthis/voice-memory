@@ -25,12 +25,13 @@ function netChip() { chipNet.textContent = navigator.onLine ? 'Online' : 'Offlin
 netChip(); addEventListener('online', netChip); addEventListener('offline', netChip);
 chip('wake lock: ' + ('wakeLock' in navigator ? 'yes' : 'no'), 'wakeLock' in navigator ? 'good' : 'warn');
 chip('worklet: ' + (window.AudioWorklet ? 'yes' : 'no'), window.AudioWorklet ? 'good' : 'warn');
-chip('update 2', 'good'); // if this chip is missing at the top of the page, the phone is still running an older app.js
+chip('update 3', 'good'); // if this chip is missing at the top of the page, the phone is still running an older app.js
 if (STUB) chip('TEST MODE', 'warn');
 
 log('UA:', navigator.userAgent);
 log('standalone:', standalone, '| isolated:', self.crossOriginIsolated, '| cores:', navigator.hardwareConcurrency, '| memory(GB, rough):', navigator.deviceMemory ?? 'n/a');
 if (navigator.storage && navigator.storage.estimate) navigator.storage.estimate().then((e) => log('storage: used', Math.round(e.usage / 1e6) + ' MB of about', Math.round(e.quota / 1e6) + ' MB'));
+if (window.caches) caches.keys().then(async (ks) => { for (const k of ks) { const c = await caches.open(k); const e = await c.keys(); log('saved on this phone:', k, '=', e.length, 'files', e.length < 20 ? '' : '(many)'); } }).catch(() => {});
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().then((p) => log('persistent storage granted:', p)).catch(() => {});
 
 // ---------- offline copy of the app ----------
@@ -68,13 +69,14 @@ worker.onmessage = (e) => {
     modelReady = true; $('#bar').style.width = '100%';
     setStatus('Ready ✓ (loaded in ' + (m.loadMs / 1000).toFixed(1) + ' s)' + (m.stub ? ' [test mode]' : ''), 'good');
     $('#recBtn').disabled = false; log('model ready in', (m.loadMs / 1000).toFixed(1), 's'); setLoadButtons(false);
+    $('#btnLoad').textContent = 'Reload model'; $('#btnLoad').classList.remove('primary');
   } else if (m.type === 'result') onResult(m);
   else if (m.type === 'error') {
     log('WORKER ERROR (' + m.where + '):', m.message);
     if (m.where === 'load') {
       const notSaved = /not found locally|allowRemoteModels|local_files_only|Failed to fetch|404/i.test(m.message);
       setStatus(notSaved ? 'The speech model is not saved on this phone yet. Tap "Download once…" (needs internet).' : 'Could not load the model: ' + m.message, 'bad');
-      setLoadButtons(false);
+      setLoadButtons(false); $('#btnLoad').textContent = 'Try loading again'; $('#btnLoad').classList.add('primary');
     } else if (m.where === 'transcribe') { segError(m.id, m.message); }
   }
 };
@@ -98,7 +100,10 @@ $('#btnLoad').onclick = () => loadModel(false);
 $('#btnDownload').onclick = () => {
   if (confirm('Download the speech model once from huggingface.co?\n\nIt is a public file (about 40–80 MB). Nothing you say or write is sent. After this the app works offline.')) loadModel(true);
 };
-if (STUB) loadModel(false);
+// the saved model loads by itself when the app opens (it only ever reads from this phone; "Download once" is still your tap)
+try { const sv = localStorage.getItem('vm.model'); if (sv && [...$('#modelSel').options].some((o) => o.value === sv)) $('#modelSel').value = sv; } catch (e) {}
+$('#modelSel').onchange = () => { try { localStorage.setItem('vm.model', $('#modelSel').value); } catch (e) {} loadModel(false); };
+loadModel(false);
 
 // ---------- audio helpers ----------
 class Resampler { // simple averaging down-sampler to 16 kHz
@@ -116,7 +121,15 @@ class Resampler { // simple averaging down-sampler to 16 kHz
 }
 const FR = 320; // 20 ms at 16 kHz
 class Segmenter { // cuts the stream at pauses so words are not chopped in half
-  constructor(onSeg) { this.onSeg = onSeg; this.rest = new Float32Array(0); this.floor = 0.004; this.level = 0; this.reset(); }
+  // v3: the "quiet level" of the room is measured all the time (the 10th-lowest of the last 5 seconds),
+  // and speech is anything clearly above it. Works for a phone lying on a table as well as one held up close.
+  constructor(onSeg) {
+    this.onSeg = onSeg; this.rest = new Float32Array(0);
+    this.hist = new Float32Array(250); this.hn = 0; this.hi = 0; this.tc = 0; this.minWarm = Infinity;
+    this.floor = 0.002; this.thr = 0.005; this.level = 0; this.hot = false;
+    this.peak = 0; this.winPeak = 0; this.winSpeech = 0; this.speechTotal = 0;
+    this.reset();
+  }
   reset() { this.frames = []; this.speech = 0; this.silence = 0; this.had = false; }
   push(x) {
     const buf = new Float32Array(this.rest.length + x.length); buf.set(this.rest); buf.set(x, this.rest.length); let i = 0;
@@ -125,10 +138,21 @@ class Segmenter { // cuts the stream at pauses so words are not chopped in half
   }
   frame(fr) {
     let s = 0; for (let k = 0; k < FR; k++) s += fr[k] * fr[k]; const rms = Math.sqrt(s / FR); this.level = rms;
-    if (rms < this.floor * 2.5) this.floor = Math.max(0.002, this.floor * 0.97 + rms * 0.03);
-    const isSpeech = rms > Math.max(0.012, this.floor * 3);
+    if (rms > this.peak) this.peak = rms; if (rms > this.winPeak) this.winPeak = rms;
+    this.hist[this.hi] = rms; this.hi = (this.hi + 1) % 250; if (this.hn < 250) this.hn++;
+    this.tc++;
+    if (this.tc <= 12) { // first quarter-second: just listen to the room, do not decide anything yet
+      this.minWarm = Math.min(this.minWarm, rms); this.floor = Math.max(0.0005, this.minWarm); this.thr = Math.max(0.0035, this.floor * 2.5);
+    } else if (this.tc % 10 === 0 && this.hn >= 25) {
+      const a = Array.from(this.hist.subarray(0, this.hn)).sort((p, q) => p - q);
+      this.floor = Math.max(0.0005, a[Math.floor(a.length * 0.1)]);
+      this.thr = Math.max(0.0035, this.floor * 2.5);
+    }
+    // once speech has started, a slightly lower bar keeps the quiet tail of words together
+    const isSpeech = this.tc > 12 && (rms > this.thr || (this.had && this.silence < 10 && rms > this.thr * 0.6));
+    this.hot = isSpeech;
     this.frames.push(fr);
-    if (isSpeech) { this.speech++; this.silence = 0; this.had = true; } else this.silence++;
+    if (isSpeech) { this.speech++; this.speechTotal++; this.winSpeech++; this.silence = 0; this.had = true; } else this.silence++;
     if (!this.had && this.frames.length > 15) this.frames.shift();
     const n = this.frames.length;
     if (this.had && ((n >= 300 && this.silence >= 25) || n >= 1200)) this.flush();
@@ -149,14 +173,26 @@ let recording = false, tStart = 0, captured = 0, segId = 0, inflight = 0, doneCo
 const transcript = []; const segEls = new Map(); const segAudioSecs = new Map();
 
 function fmtT(s) { s = Math.floor(s); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); }
-let tick = null;
+let tick = null, lastLvl = 0;
+function levelLog(force) {
+  if (!segmenter || !recording && !force) return;
+  if (!force && performance.now() - lastLvl < 10000) return; lastLvl = performance.now();
+  log('levels (x1000): loudest in last 10 s', Math.round(segmenter.winPeak * 1000), '| room quiet level', Math.round(segmenter.floor * 1000), '| speech trigger', Math.round(segmenter.thr * 1000), '| speech frames', segmenter.winSpeech);
+  segmenter.winPeak = 0; segmenter.winSpeech = 0;
+}
 function refreshStats() {
   const el = recording ? (performance.now() - tStart) / 1000 : 0;
   if (recording) $('#timer').textContent = fmtT(el);
   if (ctx && el > 0) { const got = captured / ctx.sampleRate; $('#sAudio').textContent = got.toFixed(0) + ' s / ' + el.toFixed(0) + ' s'; }
   $('#sSpeed').textContent = audioSecsDone > 0 ? (computeMsDone / 1000 / audioSecsDone).toFixed(2) + '×' : '–';
   $('#sQueue').textContent = inflight; $('#sDone').textContent = doneCount;
-  $('#meter').style.width = Math.min(100, ((segmenter ? segmenter.level : 0) * 900)) + '%';
+  const sg = segmenter, lv = sg && recording ? sg.level : 0;
+  $('#meter').style.width = (lv > 0 ? Math.max(0, Math.min(100, (20 * Math.log10(lv) + 60) * 2)) : 0) + '%'; // log scale: even a quiet voice moves it
+  $('#meter').className = sg && sg.hot ? 'hot' : '';
+  if (sg) {
+    $('#sHeard').textContent = (sg.speechTotal * 0.02).toFixed(0) + ' s';
+    $('#sLevels').textContent = Math.round(sg.peak * 1000) + ' · ' + Math.round(sg.floor * 1000) + ' · ' + Math.round(sg.thr * 1000);
+  }
 }
 
 async function startRec() {
@@ -181,12 +217,12 @@ async function startRec() {
   if ($('#wakeToggle').checked) await getWake();
   $('#recBtn').classList.add('on'); $('#recBtn').textContent = 'Stop'; $('#segs').innerHTML = ''; $('#btnCopyT').disabled = true; $('#btnToBrain').disabled = true;
   transcript.length = 0; doneCount = 0; audioSecsDone = 0; computeMsDone = 0; segEls.clear();
-  tick = setInterval(refreshStats, 250); log('recording started');
+  tick = setInterval(() => { refreshStats(); levelLog(); }, 250); lastLvl = performance.now(); log('recording started');
 }
 function stopTracks() { try { stream && stream.getTracks().forEach((t) => t.stop()); } catch (e) {} stream = null; }
 async function stopRec() {
   if (!recording) return; recording = false;
-  segmenter.push(new Float32Array(0)); segmenter.flush();
+  segmenter.push(new Float32Array(0)); segmenter.flush(); levelLog(true);
   try { node.port.onmessage = null; node.disconnect(); } catch (e) {}
   stopTracks(); try { await ctx.close(); } catch (e) {} releaseWake();
   clearInterval(tick); refreshStats(); $('#recBtn').classList.remove('on'); $('#recBtn').textContent = 'Record';

@@ -41,8 +41,9 @@ textarea{min-height:110px;resize:vertical;line-height:1.4}
 #recBtn.on{background:radial-gradient(circle at 35% 30%,#ff9a9a,#ff5252 60%,#c92a2a);box-shadow:0 10px 30px rgba(255,82,82,.45);animation:pulse 1.4s infinite}
 @keyframes pulse{0%{box-shadow:0 0 0 0 rgba(255,82,82,.55)}70%{box-shadow:0 0 0 26px rgba(255,82,82,0)}100%{box-shadow:0 0 0 0 rgba(255,82,82,0)}}
 #timer{font-variant-numeric:tabular-nums;font-size:22px;margin:12px 0 2px}
-.meter{width:100%;height:6px;border-radius:99px;background:var(--card2);overflow:hidden;margin:6px 0}
-.meter>i{display:block;height:100%;width:0;background:var(--good);transition:width .08s}
+.meter{width:100%;height:10px;border-radius:99px;background:var(--card2);overflow:hidden;margin:6px 0}
+.meter>i{display:block;height:100%;width:0;background:#5b6475;transition:width .08s}
+.meter>i.hot{background:var(--good)}
 .stats{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:10px 0}
 .stat{background:var(--card2);border:1px solid var(--line);border-radius:14px;padding:10px 12px}
 .stat b{display:block;font-size:18px;font-variant-numeric:tabular-nums}
@@ -95,6 +96,8 @@ code{background:var(--card2);padding:1px 6px;border-radius:6px;font-size:12.5px}
     <div class="stat"><b id="sAudio">–</b><span>Mic audio received / time passed</span></div>
     <div class="stat"><b id="sDone">0</b><span>Pieces transcribed</span></div>
     <div class="stat"><b id="sQueue">0</b><span>Pieces waiting</span></div>
+    <div class="stat"><b id="sHeard">–</b><span>Speech the app heard (should be close to how long you talked)</span></div>
+    <div class="stat"><b id="sLevels">–</b><span>Loudest · room noise · speech trigger (x1000)</span></div>
   </div>
   <div id="segs"></div>
   <div class="row" style="margin-top:8px">
