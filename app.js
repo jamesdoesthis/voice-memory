@@ -1,0 +1,273 @@
+// Voice Memory · Step 0 test page.
+// Everything runs on this phone. The only possible outside request is the one-time model download (you tap for it).
+import { extract, buildShortcutURL, buildICS, fmtWhen } from './rules.js';
+
+const $ = (s) => document.querySelector(s);
+const qs = new URLSearchParams(location.search);
+const STUB = qs.get('stub') === '1'; // test mode used while developing: no real speech model
+
+// ---------- log ----------
+const logEl = $('#log');
+const t00 = performance.now();
+function log(...a) {
+  const line = '[' + ((performance.now() - t00) / 1000).toFixed(1).padStart(6) + 's] ' + a.join(' ');
+  logEl.textContent += line + '\n'; logEl.scrollTop = logEl.scrollHeight; console.log(line);
+}
+window.addEventListener('error', (e) => log('PAGE ERROR:', e.message));
+window.addEventListener('unhandledrejection', (e) => log('PROMISE ERROR:', (e.reason && e.reason.message) || e.reason));
+
+// ---------- status chips ----------
+const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+function chip(text, cls = '') { const c = document.createElement('span'); c.className = 'chip ' + cls; c.textContent = text; $('#chips').appendChild(c); return c; }
+chip(standalone ? 'Home Screen app' : 'Safari tab', standalone ? 'good' : 'warn');
+const chipNet = chip('', '');
+function netChip() { chipNet.textContent = navigator.onLine ? 'Online' : 'Offline (Airplane Mode?)'; chipNet.className = 'chip ' + (navigator.onLine ? '' : 'good'); }
+netChip(); addEventListener('online', netChip); addEventListener('offline', netChip);
+chip('wake lock: ' + ('wakeLock' in navigator ? 'yes' : 'no'), 'wakeLock' in navigator ? 'good' : 'warn');
+chip('worklet: ' + (window.AudioWorklet ? 'yes' : 'no'), window.AudioWorklet ? 'good' : 'warn');
+if (STUB) chip('TEST MODE', 'warn');
+
+log('UA:', navigator.userAgent);
+log('standalone:', standalone, '| isolated:', self.crossOriginIsolated, '| cores:', navigator.hardwareConcurrency, '| memory(GB, rough):', navigator.deviceMemory ?? 'n/a');
+if (navigator.storage && navigator.storage.estimate) navigator.storage.estimate().then((e) => log('storage: used', Math.round(e.usage / 1e6) + ' MB of about', Math.round(e.quota / 1e6) + ' MB'));
+if (navigator.storage && navigator.storage.persist) navigator.storage.persist().then((p) => log('persistent storage granted:', p)).catch(() => {});
+
+// ---------- offline copy of the app ----------
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+  navigator.serviceWorker.register('./sw.js').then(() => log('offline copy: registered')).catch((e) => log('offline copy failed:', e.message));
+}
+
+// ---------- hosts contacted ----------
+const hosts = new Map();
+function noteHost(h, what) { if (!h) return; const k = h; hosts.set(k, (hosts.get(k) || 0) + 1); renderHosts(); if (h !== location.host) log('NETWORK →', h, what || ''); }
+function renderHosts() {
+  const ul = $('#hosts'); ul.innerHTML = '';
+  for (const [h, n] of hosts) {
+    const li = document.createElement('li'); const mine = h === location.host;
+    li.innerHTML = '<b></b> <span class="' + (mine ? 'good' : 'warn') + '"></span>';
+    li.firstChild.textContent = h; li.lastChild.textContent = mine ? '(this app\'s own site)' : '(outside: only the model download should appear here)'; ul.appendChild(li);
+  }
+  if (!hosts.size) ul.innerHTML = '<li class="good">None so far</li>';
+}
+const _fetch = window.fetch.bind(window);
+window.fetch = (input, init) => { try { noteHost(new URL(typeof input === 'string' ? input : input.url, location.href).host, 'fetch'); } catch (e) {} return _fetch(input, init); };
+setInterval(() => { for (const e of performance.getEntriesByType('resource')) { try { const h = new URL(e.name).host; if (!e._seen) { e._seen = 1; noteHost(h); } } catch (x) {} } }, 2500);
+renderHosts();
+
+// ---------- speech worker ----------
+let modelReady = false;
+const worker = new Worker('./asr-worker.js', { type: 'module' });
+const files = new Map();
+let pendingLoad = null;
+worker.onmessage = (e) => {
+  const m = e.data;
+  if (m.type === 'host') noteHost(m.host, m.path);
+  else if (m.type === 'progress') onProgress(m.data);
+  else if (m.type === 'ready') {
+    modelReady = true; $('#bar').style.width = '100%';
+    setStatus('Ready ✓ (loaded in ' + (m.loadMs / 1000).toFixed(1) + ' s)' + (m.stub ? ' [test mode]' : ''), 'good');
+    $('#recBtn').disabled = false; log('model ready in', (m.loadMs / 1000).toFixed(1), 's'); setLoadButtons(false);
+  } else if (m.type === 'result') onResult(m);
+  else if (m.type === 'error') {
+    log('WORKER ERROR (' + m.where + '):', m.message);
+    if (m.where === 'load') {
+      const notSaved = /not found locally|allowRemoteModels|local_files_only|Failed to fetch|404/i.test(m.message);
+      setStatus(notSaved ? 'The speech model is not saved on this phone yet. Tap "Download once…" (needs internet).' : 'Could not load the model: ' + m.message, 'bad');
+      setLoadButtons(false);
+    } else if (m.where === 'transcribe') { segError(m.id, m.message); }
+  }
+};
+worker.onerror = (e) => { log('WORKER CRASH:', e.message || e); setStatus('The speech worker crashed. Try the Tiny model, then send me a screenshot of the log.', 'bad'); setLoadButtons(false); };
+
+function setStatus(t, cls) { const s = $('#modelStatus'); s.textContent = t; s.className = 'status ' + (cls || ''); }
+function setLoadButtons(busy) { $('#btnLoad').disabled = busy; $('#btnDownload').disabled = busy; $('#modelSel').disabled = busy; }
+function onProgress(d) {
+  if (d.file && d.total) { files.set(d.file, { loaded: d.loaded || 0, total: d.total }); }
+  let L = 0, T = 0; for (const v of files.values()) { L += v.loaded; T += v.total; }
+  if (T) { $('#bar').style.width = Math.min(99, (L / T) * 100).toFixed(0) + '%'; setStatus('Working… ' + (L / 1e6).toFixed(1) + ' of ' + (T / 1e6).toFixed(1) + ' MB'); }
+  else setStatus('Working…');
+}
+function loadModel(remote) {
+  modelReady = false; files.clear(); $('#bar').style.width = '3%'; setLoadButtons(true); $('#recBtn').disabled = true;
+  setStatus(remote ? 'Downloading once from huggingface.co…' : 'Loading from this phone…');
+  log('load model', $('#modelSel').value, 'remote allowed:', remote);
+  worker.postMessage({ type: 'load', model: $('#modelSel').value, remote, stub: STUB });
+}
+$('#btnLoad').onclick = () => loadModel(false);
+$('#btnDownload').onclick = () => {
+  if (confirm('Download the speech model once from huggingface.co?\n\nIt is a public file (about 40–80 MB). Nothing you say or write is sent. After this the app works offline.')) loadModel(true);
+};
+if (STUB) loadModel(false);
+
+// ---------- audio helpers ----------
+class Resampler { // simple averaging down-sampler to 16 kHz
+  constructor(inRate, outRate) { this.ratio = inRate / outRate; this.pos = 0; this.carry = new Float32Array(0); }
+  push(chunk) {
+    const buf = new Float32Array(this.carry.length + chunk.length); buf.set(this.carry); buf.set(chunk, this.carry.length);
+    const out = []; let p = this.pos;
+    while (p + this.ratio <= buf.length) {
+      const a = Math.floor(p), b = Math.max(a + 1, Math.floor(p + this.ratio)); let s = 0;
+      for (let i = a; i < b && i < buf.length; i++) s += buf[i];
+      out.push(s / (b - a)); p += this.ratio;
+    }
+    const keep = Math.floor(p); this.carry = buf.slice(keep); this.pos = p - keep; return Float32Array.from(out);
+  }
+}
+const FR = 320; // 20 ms at 16 kHz
+class Segmenter { // cuts the stream at pauses so words are not chopped in half
+  constructor(onSeg) { this.onSeg = onSeg; this.rest = new Float32Array(0); this.floor = 0.004; this.level = 0; this.reset(); }
+  reset() { this.frames = []; this.speech = 0; this.silence = 0; this.had = false; }
+  push(x) {
+    const buf = new Float32Array(this.rest.length + x.length); buf.set(this.rest); buf.set(x, this.rest.length); let i = 0;
+    while (i + FR <= buf.length) { this.frame(buf.slice(i, i + FR)); i += FR; }
+    this.rest = buf.slice(i);
+  }
+  frame(fr) {
+    let s = 0; for (let k = 0; k < FR; k++) s += fr[k] * fr[k]; const rms = Math.sqrt(s / FR); this.level = rms;
+    if (rms < this.floor * 2.5) this.floor = Math.max(0.002, this.floor * 0.97 + rms * 0.03);
+    const isSpeech = rms > Math.max(0.012, this.floor * 3);
+    this.frames.push(fr);
+    if (isSpeech) { this.speech++; this.silence = 0; this.had = true; } else this.silence++;
+    if (!this.had && this.frames.length > 15) this.frames.shift();
+    const n = this.frames.length;
+    if (this.had && ((n >= 300 && this.silence >= 25) || n >= 1200)) this.flush();
+  }
+  flush() {
+    if (this.had && this.speech >= 8) {
+      let end = this.frames.length; if (this.silence > 15) end -= (this.silence - 15);
+      const out = new Float32Array(end * FR); for (let k = 0; k < end; k++) out.set(this.frames[k], k * FR);
+      this.onSeg(out, this.speech * 0.02);
+    }
+    this.reset();
+  }
+}
+
+// ---------- recording ----------
+let ctx, stream, node, sink, resampler, segmenter, wake = null;
+let recording = false, tStart = 0, captured = 0, segId = 0, inflight = 0, doneCount = 0, audioSecsDone = 0, computeMsDone = 0;
+const transcript = []; const segEls = new Map(); const segAudioSecs = new Map();
+
+function fmtT(s) { s = Math.floor(s); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); }
+let tick = null;
+function refreshStats() {
+  const el = recording ? (performance.now() - tStart) / 1000 : 0;
+  if (recording) $('#timer').textContent = fmtT(el);
+  if (ctx && el > 0) { const got = captured / ctx.sampleRate; $('#sAudio').textContent = got.toFixed(0) + ' s / ' + el.toFixed(0) + ' s'; }
+  $('#sSpeed').textContent = audioSecsDone > 0 ? (computeMsDone / 1000 / audioSecsDone).toFixed(2) + '×' : '–';
+  $('#sQueue').textContent = inflight; $('#sDone').textContent = doneCount;
+  $('#meter').style.width = Math.min(100, ((segmenter ? segmenter.level : 0) * 900)) + '%';
+}
+
+async function startRec() {
+  if (!modelReady) return;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: true } });
+  } catch (e) { log('Microphone refused:', e.name, e.message); alert('The microphone was blocked. In Settings → Apps → Safari (or the Home Screen app) allow the microphone, then try again.'); return; }
+  ctx = new (window.AudioContext || window.webkitAudioContext)();
+  ctx.onstatechange = () => log('audio engine state →', ctx && ctx.state);
+  try { await ctx.resume(); await ctx.audioWorklet.addModule('./recorder-worklet.js'); }
+  catch (e) { log('audio setup failed:', e.message); alert('Audio setup failed: ' + e.message); stopTracks(); return; }
+  log('mic sample rate:', ctx.sampleRate);
+  const src = ctx.createMediaStreamSource(stream);
+  node = new AudioWorkletNode(ctx, 'rec-proc'); sink = ctx.createGain(); sink.gain.value = 0;
+  src.connect(node); node.connect(sink); sink.connect(ctx.destination);
+  resampler = new Resampler(ctx.sampleRate, 16000);
+  segmenter = new Segmenter(submit);
+  captured = 0; tStart = performance.now(); recording = true;
+  node.port.onmessage = (e) => { captured += e.data.length; segmenter.push(resampler.push(e.data)); };
+  const tr = stream.getAudioTracks()[0];
+  tr.onended = () => log('MIC TRACK ENDED at', ((performance.now() - tStart) / 1000).toFixed(0), 's'); tr.onmute = () => log('mic muted by iOS'); tr.onunmute = () => log('mic unmuted');
+  if ($('#wakeToggle').checked) await getWake();
+  $('#recBtn').classList.add('on'); $('#recBtn').textContent = 'Stop'; $('#segs').innerHTML = ''; $('#btnCopyT').disabled = true; $('#btnToBrain').disabled = true;
+  transcript.length = 0; doneCount = 0; audioSecsDone = 0; computeMsDone = 0; segEls.clear();
+  tick = setInterval(refreshStats, 250); log('recording started');
+}
+function stopTracks() { try { stream && stream.getTracks().forEach((t) => t.stop()); } catch (e) {} stream = null; }
+async function stopRec() {
+  if (!recording) return; recording = false;
+  segmenter.push(new Float32Array(0)); segmenter.flush();
+  try { node.port.onmessage = null; node.disconnect(); } catch (e) {}
+  stopTracks(); try { await ctx.close(); } catch (e) {} releaseWake();
+  clearInterval(tick); refreshStats(); $('#recBtn').classList.remove('on'); $('#recBtn').textContent = 'Record';
+  const secs = (performance.now() - tStart) / 1000; log('recording stopped after', secs.toFixed(0), 's; mic delivered', (captured / ctx.sampleRate).toFixed(0), 's of audio');
+  if (inflight === 0) finishUp();
+}
+async function getWake() { try { if ('wakeLock' in navigator) { wake = await navigator.wakeLock.request('screen'); log('screen-awake lock on'); wake.addEventListener('release', () => log('screen-awake lock released')); } } catch (e) { log('screen-awake lock refused:', e.name); } }
+function releaseWake() { try { wake && wake.release(); } catch (e) {} wake = null; }
+document.addEventListener('visibilitychange', () => {
+  log('page is now', document.visibilityState, recording ? '(recording)' : '');
+  if (document.visibilityState === 'visible' && recording && $('#wakeToggle').checked && !wake) getWake();
+});
+$('#recBtn').onclick = () => (recording ? stopRec() : startRec());
+
+// ---------- transcription queue ----------
+function submit(audio, speechSecs) {
+  const id = ++segId; inflight++;
+  const el = document.createElement('div'); el.className = 'seg pending'; el.innerHTML = '<span>Listening…</span><small></small>';
+  el.querySelector('small').textContent = speechSecs.toFixed(1) + ' s of speech'; $('#segs').appendChild(el); segEls.set(id, el); segAudioSecs.set(id, audio.length / 16000);
+  const secsSent = audio.length / 16000;
+  worker.postMessage({ type: 'transcribe', id, audio }, [audio.buffer]); log('piece', id, 'sent:', secsSent.toFixed(1), 's of audio');
+}
+const NOISE = /^\s*[\[(].*[\])]\s*$/;
+function onResult(m) {
+  inflight--; const secs = segAudioSecs.get(m.id) || 0; doneCount++; audioSecsDone += secs; computeMsDone += m.ms;
+  let text = (m.text || '').replace(/\[[^\]]*\]|\([^)]*\)/g, ' ').replace(/\s+/g, ' ').trim();
+  if (NOISE.test(m.text || '') || !text) text = '';
+  const el = segEls.get(m.id);
+  if (el) { el.classList.remove('pending'); el.firstChild.textContent = text || '(no speech recognised)'; el.querySelector('small').textContent = secs.toFixed(1) + ' s of audio took ' + (m.ms / 1000).toFixed(1) + ' s to transcribe'; }
+  if (text) transcript.push(text);
+  log('piece', m.id, 'done:', (m.ms / 1000).toFixed(1), 's for', secs.toFixed(1), 's audio →', JSON.stringify(text.slice(0, 80)));
+  refreshStats(); if (!recording && inflight === 0) finishUp();
+}
+function segError(id, msg) { inflight = Math.max(0, inflight - 1); const el = segEls.get(id); if (el) { el.classList.remove('pending'); el.firstChild.textContent = 'This piece failed: ' + msg; } refreshStats(); if (!recording && inflight === 0) finishUp(); }
+function finishUp() { $('#btnCopyT').disabled = !transcript.length; $('#btnToBrain').disabled = !transcript.length; log('ALL DONE. Overall speed', audioSecsDone ? (computeMsDone / 1000 / audioSecsDone).toFixed(2) + '× real time' : 'n/a'); }
+$('#btnCopyT').onclick = async () => { try { await navigator.clipboard.writeText(transcript.join(' ')); log('transcript copied'); } catch (e) { log('copy failed', e.message); } };
+$('#btnToBrain').onclick = () => { $('#brainText').value = transcript.join(' '); $('#cBrain').scrollIntoView({ behavior: 'smooth' }); runBrain(); };
+
+// ---------- brain ----------
+let lastItems = [];
+function runBrain() {
+  const now = new Date(); const r = extract($('#brainText').value, now); lastItems = r.items;
+  const out = $('#brainOut'); out.innerHTML = '';
+  if (!r.items.length) out.innerHTML = '<p class="note">No to-dos found. (This is plain chat.)</p>';
+  for (const i of r.items) {
+    const d = document.createElement('div'); d.className = 'item';
+    const h = document.createElement('h3'); h.textContent = i.title; d.appendChild(h);
+    const tag = (txt, cls) => { const s = document.createElement('span'); s.className = 'tag ' + (cls || ''); s.textContent = txt; d.appendChild(s); };
+    tag(i.category);
+    if (i.when) tag((i.alarmAt ? 'Alarm ' + fmtWhen(i.alarmAt, now) : 'Time ' + fmtWhen(i.when, now)), i.needsConfirm ? 't-confirm' : 't-ok');
+    else if (i.needsTime) tag('When? needs a time', 't-confirm'); else tag('No time', '');
+    if (i.needsConfirm || i.needsTime) tag('quick check needed', 't-confirm');
+    if (i.context) { const p = document.createElement('p'); p.textContent = 'Because: ' + i.context; d.appendChild(p); }
+    if (i.reasons.length) { const p = document.createElement('p'); p.textContent = i.reasons.join(' · '); d.appendChild(p); }
+    const p2 = document.createElement('p'); p2.textContent = 'You said: "' + i.source + '"'; d.appendChild(p2);
+    out.appendChild(d);
+  }
+  if (r.chat.length) { const dt = document.createElement('details'); const s = document.createElement('summary'); s.textContent = r.chat.length + ' bits treated as plain chat'; dt.appendChild(s); const p = document.createElement('p'); p.className = 'note'; p.textContent = r.chat.join('  ·  '); dt.appendChild(p); out.appendChild(dt); }
+  const withAlarm = r.items.filter((i) => i.alarmAt);
+  $('#btnSendItems').disabled = !withAlarm.length; $('#btnICS').disabled = !withAlarm.length;
+  log('brain found', r.items.length, 'items,', withAlarm.length, 'with alarms');
+}
+$('#btnBrain').onclick = runBrain;
+
+// ---------- hand-off to Reminders ----------
+function openShortcut(items) {
+  const url = buildShortcutURL(items);
+  const holder = $('#remLink'); holder.innerHTML = '';
+  const a = document.createElement('a'); a.className = 'btn'; a.href = url; a.textContent = 'Tap here if nothing opened'; holder.appendChild(a);
+  log('opening shortcut with', items.filter((i) => i.alarmAt).length, 'reminder(s)');
+  a.click();
+}
+$('#btnTestRem').onclick = () => {
+  const when = new Date(Date.now() + 2 * 60000);
+  openShortcut([{ title: 'Voice Memory test', notifText: 'Voice Memory test: it worked', alarmAt: when, when }]);
+};
+$('#btnSendItems').onclick = () => openShortcut(lastItems);
+$('#btnICS').onclick = () => {
+  const blob = new Blob([buildICS(lastItems)], { type: 'text/calendar' }); const url = URL.createObjectURL(blob);
+  const holder = $('#remLink'); holder.innerHTML = ''; const a = document.createElement('a'); a.className = 'btn'; a.href = url; a.textContent = 'Open calendar file'; holder.appendChild(a); a.click();
+};
+
+$('#btnCopyLog').onclick = async () => { try { await navigator.clipboard.writeText(logEl.textContent); log('log copied'); } catch (e) { log('copy failed:', e.message); } };
+runBrain();
+window.__vm = { extract, get ready() { return modelReady; }, get transcript() { return transcript; }, get inflight() { return inflight; }, get items() { return lastItems; } };

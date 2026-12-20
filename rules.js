@@ -1,0 +1,305 @@
+// rules.js — the "brain" for Step 0.
+// English only. Pure rules, no AI model, no network. Works in the browser and in Node (for tests).
+// Principle: never silently invent a time. Anything guessed is flagged "confirm".
+
+const DAY_NAMES = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
+const MONTH_RE = '(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)';
+const NUMW = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, fifteen: 15, twenty: 20, thirty: 30, forty: 40, 'forty five': 45, 'forty-five': 45, sixty: 60 };
+const NUM_RE = '(?:\\d{1,2}|a|an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|forty[ -]five|forty|sixty)';
+
+const LEAD_MIN = 5; // alarm this many minutes before an exact time
+
+function num(s) {
+  s = String(s).toLowerCase().trim();
+  if (/^\d+$/.test(s)) return parseInt(s, 10);
+  return NUMW[s];
+}
+function monthIndex(s) { const k = s.slice(0, 3).toLowerCase(); return MONTHS.findIndex(m => m.startsWith(k)); }
+function startOfDay(d) { const x = new Date(d); x.setHours(0, 0, 0, 0); return x; }
+function addDays(d, n) { const x = new Date(d); x.setDate(x.getDate() + n); return x; }
+function at(day, h, m = 0) { const x = new Date(day); x.setHours(h, m, 0, 0); return x; }
+function mer(s) { return /^p/i.test(s) ? 'pm' : /^a/i.test(s) ? 'am' : null; }
+
+// ---------- time understanding ----------
+// Returns { found, spans, when, precision, confidence, alarmAt, reasons }
+export function parseWhen(text, now = new Date()) {
+  const t = text.toLowerCase();
+  const spans = [];
+  const reasons = [];
+  const take = (m, extra = 0) => { spans.push([m.index, m.index + m[0].length]); return m; };
+  let m;
+
+  // 1. relative durations: "in two hours", "in 30 minutes", "in half an hour"
+  let relMs = null;
+  if ((m = t.match(/\bin\s+half an hour\b/))) { take(m); relMs = 30 * 60000; }
+  else if ((m = t.match(/\bin\s+(a couple of|a few|couple of|few)\s+(minutes?|mins?|hours?|hrs?|days?)\b/))) {
+    take(m); const n = /couple/.test(m[1]) ? 2 : 3; const unit = m[2][0];
+    relMs = n * (unit === 'm' ? 60000 : unit === 'h' ? 3600000 : 86400000); reasons.push('approximate: "' + m[0] + '"');
+  } else if ((m = t.match(new RegExp('\\bin\\s+(' + NUM_RE + ')\\s*(minutes?|mins?|hours?|hrs?|days?|weeks?)\\b')))) {
+    const n = num(m[1]); if (n) {
+      take(m); const u = m[2][0] === 'm' ? 60000 : m[2][0] === 'h' ? 3600000 : m[2][0] === 'd' ? 86400000 : 604800000;
+      relMs = n * u;
+    }
+  }
+
+  // 2. day words
+  let day = null; let dayConf = 'high'; let dayKind = null;
+  if (relMs === null) {
+    if ((m = t.match(/\bday after tomorrow\b/))) { take(m); day = addDays(startOfDay(now), 2); dayKind = 'day'; }
+    else if ((m = t.match(/\btomorrow\b/))) { take(m); day = addDays(startOfDay(now), 1); dayKind = 'day'; }
+    else if ((m = t.match(/\b(?:later )?today\b/))) { take(m); day = startOfDay(now); dayKind = 'day'; }
+    else if ((m = t.match(/\btonight\b/))) { take(m); day = startOfDay(now); dayKind = 'day'; }
+    else if ((m = t.match(/\b(this|next|on)?\s*(sunday|monday|tuesday|wednesday|thursday|friday|saturday)\b/))) {
+      take(m); const target = DAY_NAMES.indexOf(m[2]); let ahead = (target - now.getDay() + 7) % 7; if (ahead === 0) ahead = 7;
+      if (m[1] === 'next') { dayConf = 'confirm'; reasons.push('"next ' + m[2] + '": this coming one, or the one after?'); }
+      day = addDays(startOfDay(now), ahead); dayKind = 'day';
+    } else if ((m = t.match(/\b(?:this|next|on the|over the)\s+weekend\b/))) {
+      take(m); const ahead = (6 - now.getDay() + 7) % 7; day = addDays(startOfDay(now), ahead === 0 && now.getHours() >= 12 ? 7 : ahead);
+      dayKind = 'weekend'; dayConf = 'confirm'; reasons.push('weekend: which day?');
+    } else if ((m = t.match(/\bnext week\b/))) {
+      take(m); const ahead = ((1 - now.getDay() + 7) % 7) || 7; day = addDays(startOfDay(now), ahead); dayKind = 'week'; dayConf = 'confirm'; reasons.push('next week: which day?');
+    } else if ((m = t.match(new RegExp('\\b(?:on\\s+)?(?:the\\s+)?(\\d{1,2})(?:st|nd|rd|th)?\\s+(?:of\\s+)?' + MONTH_RE + '\\b')))
+      || (m = t.match(new RegExp('\\b(?:on\\s+)?' + MONTH_RE + '\\s+(\\d{1,2})(?:st|nd|rd|th)?\\b')))) {
+      take(m);
+      const dayNum = /^\d/.test(m[1]) ? parseInt(m[1], 10) : parseInt(m[2], 10);
+      const mon = monthIndex(/^\d/.test(m[1]) ? m[2] : m[1]);
+      let d = new Date(now.getFullYear(), mon, dayNum); if (d < startOfDay(now)) d = new Date(now.getFullYear() + 1, mon, dayNum);
+      day = d; dayKind = 'day';
+    } else if ((m = t.match(/\b(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?\b/))) {
+      take(m); // Australian order: day/month
+      const dd = parseInt(m[1], 10), mm = parseInt(m[2], 10) - 1; let yy = m[3] ? parseInt(m[3], 10) : now.getFullYear(); if (yy < 100) yy += 2000;
+      let d = new Date(yy, mm, dd); if (!m[3] && d < startOfDay(now)) d = new Date(yy + 1, mm, dd);
+      day = d; dayKind = 'day'; dayConf = 'confirm'; reasons.push('date read as day/month');
+    } else if ((m = t.match(/\bon the (\d{1,2})(?:st|nd|rd|th)\b/))) {
+      take(m); const dayNum = parseInt(m[1], 10); let d = new Date(now.getFullYear(), now.getMonth(), dayNum);
+      if (d < startOfDay(now)) d = new Date(now.getFullYear(), now.getMonth() + 1, dayNum);
+      day = d; dayKind = 'day';
+    }
+  }
+
+  // 3. clock times
+  let clock = null; // {h, m, mer, h24}
+  if (relMs === null) {
+    if ((m = t.match(/\b(half past|quarter past|quarter to|twenty past|twenty to|ten past|ten to|five past|five to)\s+(\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\b/))) {
+      take(m); let h = num(m[2]); const off = { 'half past': 30, 'quarter past': 15, 'quarter to': -15, 'twenty past': 20, 'twenty to': -20, 'ten past': 10, 'ten to': -10, 'five past': 5, 'five to': -5 }[m[1]];
+      let mi = off; if (off < 0) { h = h - 1; mi = 60 + off; } clock = { h, m: mi, mer: null };
+    } else if ((m = t.match(/\b(\d{1,2})[:.](\d{2})\s*(a\.?m\.?|p\.?m\.?)?(?![\d])/)) && +m[1] <= 24 && +m[2] < 60) {
+      take(m); clock = { h: +m[1], m: +m[2], mer: m[3] ? mer(m[3]) : null };
+    } else if ((m = t.match(/\b(\d{1,2})\s*(a\.?m\.?|p\.?m\.?)(?![a-z])/)) && +m[1] >= 1 && +m[1] <= 12) {
+      take(m); clock = { h: +m[1], m: 0, mer: mer(m[2]) };
+    } else if ((m = t.match(/\b(\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s*o'?\s?clock\b/))) {
+      take(m); clock = { h: num(m[1]), m: 0, mer: null };
+    } else if ((m = t.match(/\b(noon|midday)\b/))) { take(m); clock = { h: 12, m: 0, mer: 'pm', fixed: true }; }
+    else if ((m = t.match(/\bmidnight\b/))) { take(m); clock = { h: 0, m: 0, mer: 'am', fixed: true }; }
+    else if ((m = t.match(/\b(?:at|around|about|by|before|after)\s+(\d{1,2})\b(?!\s*(?:st|nd|rd|th|%|kg|km|people|dollars|bucks|years|minutes|mins|hours|hrs|\/))(?![:.]\d)/)) && +m[1] >= 1 && +m[1] <= 12) {
+      take(m); clock = { h: +m[1], m: 0, mer: null };
+    }
+  }
+
+  // 4. part of day
+  let part = null;
+  if (relMs === null && !clock) {
+    const P = [
+      [/\bfirst thing(?: in the morning)?\b/, 'first thing', 8, 0],
+      [/\b(?:this |in the |tomorrow |)morning\b/, 'morning', 9, 0],
+      [/\b(?:this |in the |)afternoon\b/, 'afternoon', 14, 0],
+      [/\b(?:this |in the |)evening\b/, 'evening', 18, 0],
+      [/\btonight\b/, 'tonight', 19, 0],
+      [/\blunch ?time\b|\blunch\b/, 'lunch', 12, 0],
+      [/\bdinner ?time\b|\bdinner\b/, 'dinner', 18, 0],
+      [/\bafter work\b/, 'after work', 17, 30],
+      [/\bbefore work\b/, 'before work', 7, 0],
+      [/\bend of (?:the )?day\b|\beod\b/, 'end of day', 16, 30],
+    ];
+    for (const [re, name, h, mi] of P) { const mm = t.match(re); if (mm) { take(mm); part = { name, h, m: mi }; break; } }
+  }
+  // "tonight" / "later today" also imply a day; part-of-day words that name an evening imply pm
+  let vague = false;
+  if (relMs === null && !clock && !part && !day) {
+    if ((m = t.match(/\blater\b|\bsoon\b|\bin a bit\b|\bshortly\b/))) { take(m); vague = true; reasons.push('vague: "' + m[0] + '" has no real time'); }
+  }
+
+  const found = relMs !== null || !!day || !!clock || !!part || vague;
+  if (!found) return { found: false, spans: [], when: null, precision: 'none', confidence: 'high', alarmAt: null, reasons: [] };
+
+  // ---- compose ----
+  let when = null; let precision = 'none'; let confidence = 'high';
+
+  if (relMs !== null) {
+    when = new Date(now.getTime() + relMs); precision = 'exact';
+    const lead = relMs <= 15 * 60000 ? 0 : LEAD_MIN; return finish(when, precision, confidence, lead);
+  }
+  if (clock) {
+    let { h, m: mi, mer: mr } = clock;
+    const baseDay = day || startOfDay(now);
+    const partHint = /\bmorning\b|\bam\b/.test(t) ? 'am' : /\b(afternoon|evening|tonight|night|dinner|lunch)\b/.test(t) ? 'pm' : null;
+    if (h > 12 || h === 0 && !clock.fixed) { /* 24-hour clock, fine */ }
+    else if (mr || clock.fixed) { if (mr === 'pm' && h < 12) h += 12; if (mr === 'am' && h === 12) h = 0; }
+    else if (partHint) { if (partHint === 'pm' && h < 12) h += 12; if (partHint === 'am' && h === 12) h = 0; }
+    else {
+      // no am/pm given: work out which one is realistic
+      const cand = [];
+      for (const hh of (h === 12 ? [0, 12] : [h, h + 12])) { const c = at(baseDay, hh, mi); const inDay = c.getHours() >= 6 && c.getHours() < 23; if (inDay) cand.push(hh); }
+      if (cand.length === 1) h = cand[0];
+      else if (cand.length === 2) {
+        // both plausible: choose the next one coming up, but ask
+        const upcoming = cand.find(hh => at(baseDay, hh, mi) >= now) ?? cand[cand.length - 1];
+        h = upcoming; confidence = 'confirm'; reasons.push('am or pm? assumed ' + (h >= 12 ? 'pm' : 'am'));
+      } else { h = h === 12 ? 12 : h + 12; confidence = 'confirm'; reasons.push('am or pm? assumed'); }
+    }
+    when = at(baseDay, h % 24, mi);
+    if (!day && when < now) { // already passed today
+      const next = addDays(when, 1); reasons.push('that time has already passed today: moved to tomorrow'); when = next; confidence = 'confirm';
+    }
+    if (dayConf === 'confirm') confidence = 'confirm';
+    precision = 'exact'; return finish(when, precision, confidence, LEAD_MIN);
+  }
+  if (part) {
+    let d = day || startOfDay(now);
+    when = at(d, part.h, part.m); precision = 'part'; confidence = 'confirm'; reasons.push('approximate: "' + part.name + '" suggested as ' + fmtClock(when));
+    if (!day && when < now) { when = addDays(when, 1); reasons.push('already passed today: moved to tomorrow'); }
+    return finish(when, precision, confidence, 0);
+  }
+  if (day) {
+    when = at(day, 9, 0); precision = 'day'; confidence = 'confirm'; reasons.push('no time said: suggested 9:00 am');
+    return finish(when, precision, confidence, 0);
+  }
+  // vague
+  return { found: true, spans, when: null, precision: 'vague', confidence: 'confirm', alarmAt: null, reasons };
+
+  function finish(w, p, c, lead) {
+    let alarm = new Date(w.getTime() - lead * 60000); if (alarm < now) alarm = w < now ? null : w;
+    return { found: true, spans, when: w, precision: p, confidence: c, alarmAt: alarm, reasons };
+  }
+}
+
+function fmtClock(d) { return d.toLocaleTimeString('en-AU', { hour: 'numeric', minute: '2-digit', hour12: true }).replace(/\s/g, ' ').toLowerCase(); }
+export function fmtWhen(d, now = new Date()) {
+  if (!d) return '';
+  const sod = startOfDay(now).getTime(); const dd = Math.round((startOfDay(d).getTime() - sod) / 86400000);
+  const time = fmtClock(d);
+  if (dd === 0) return 'Today ' + time; if (dd === 1) return 'Tomorrow ' + time;
+  return d.toLocaleDateString('en-AU', { weekday: 'short', day: 'numeric', month: 'short' }) + ', ' + time;
+}
+
+// ---------- reading a conversation ----------
+const TASK_CUE = [
+  /\b(need|needs|needed)\s+to\b/, /\b(have|has|got)\s+to\b/, /\bgotta\b/, /\bmust\b/, /\bshould\b/, /\bought to\b/, /\bsupposed to\b/,
+  /\b(don'?t|do not) forget\b/, /\bremember to\b/, /\bremind me\b/, /\bmake sure\b/, /\blet'?s\b/, /\bwe could\b/, /\bwant to\b|\bwanna\b/,
+  /\b(going to|gonna)\b/, /\bwe'?ll\b|\bi'?ll\b/, /\b(can|could|will) you\b/, /\bplease\b/, /\bbetter\b/,
+  /^(?:and |also |oh |so |then |maybe |ok |okay )*(call|ring|phone|email|text|message|pay|book|buy|get|fix|move|clean|bring|take|send|check|order|cancel|renew|ask|organi[sz]e|schedule|pick|drop|collect|return|water|feed|wash|pack|charge|print|post|submit|sign|reply|follow|arrange|confirm|change|replace|sort|find|grab|lock|put|set|prepare|cook|bake|tidy|empty|mow|vacuum|stop|be|meet|leave|arrive|go|head|come|walk|drive|visit|see|wait|start|finish|do|have|keep|let|use|try|look|read|watch|write|plan|talk|speak)\b/,
+];
+const PAST = /\b(yesterday|last (?:night|week|month|year)|ago|was|were|went|had|did|already)\b/;
+const FILLER_START = /^(?:(?:and|so|well|okay|ok|also|oh|um|uh|like|maybe|perhaps|probably|actually|just|yeah|yep|right|then|but|plus|anyway|by the way|oh and)\s*,?\s+)+/i;
+const CUE_STRIP = [
+  /\b(?:don'?t|do not)\s+forget\s+(?:to\s+|that\s+)?(?:(?:we|i|you)\s+)?(?:(?:need|have|got|should|must)\s+to\s+)?/i,
+  /\bremember\s+(?:to|that)\s+/i, /\bremind me\s+(?:to\s+)?/i, /\bmake sure\s+(?:(?:we|i|you)\s+)?(?:to\s+)?/i,
+  /\b(?:we|i|you)?\s*(?:really\s+|probably\s+|also\s+|just\s+|maybe\s+)*(?:should|need to|needs to|have to|has to|got to|gotta|must|ought to|better|want to|wanna|going to|gonna|will|'ll|supposed to)\s*(?:probably\s+|also\s+|really\s+|just\s+|maybe\s+)*/i,
+  /\blet'?s\s+/i, /\b(?:can|could|will)\s+you\s+(?:please\s+)?/i, /\bplease\s+/i, /\bwe could\s+/i,
+];
+const CATS = [
+  ['Shopping & Errands', /\b(groceries|grocery|shopping|milk|bread|eggs|supermarket|woolies|woolworths|coles|aldi|bunnings|chemist|pharmacy|post office|pick ?up|collect|drop ?off|return|buy|order|petrol|fuel)\b/],
+  ['Home & Maintenance', /\b(tap|leak|leaking|leaky|fix|repair|electrician|plumber|builder|gutter|garden|lawn|mow|aircon|air con|light ?bulb|globe|paint|rubbish|bins?|roof|fence|pool|pest|cleaner|clean|vacuum|laundry|dishwasher|maintenance|oven|fridge|door|window)\b/],
+  ['Ideas & Plans', /\b(idea|what if|we could|could try|trip|holiday|weekend away|thinking about|consider|look into|plan(?:ning)? (?:a|the|our)|would be (?:nice|good|cool)|maybe we)\b/],
+  ['Important Notes', /\b(remember that|note that|keep in mind|important|the (?:code|number|address) (?:is|for))\b/],
+];
+
+function hasSignal(txt) { const l = txt.toLowerCase(); return TASK_CUE.some(re => re.test(l)) || parseWhen(txt, new Date()).found; }
+// split ", and ...", ", so ...", ", but ..." when both halves carry their own task or time
+function refine(clause) {
+  const re = /,\s+(?:and\s+|so\s+|but\s+)/gi; let m;
+  while ((m = re.exec(clause))) {
+    const left = clause.slice(0, m.index), right = clause.slice(m.index + m[0].length);
+    if (left.trim().split(/\s+/).length >= 2 && right.trim().split(/\s+/).length >= 2 && hasSignal(left) && hasSignal(right)) return [...refine(left), ...refine(right)];
+  }
+  return [clause];
+}
+
+function splitClauses(text) {
+  const out = [];
+  const sentences = text.replace(/\s+/g, ' ').trim().split(/(?<=[.!?])\s+/);
+  for (const s of sentences) {
+    const lead = "(?=(?:(?:i|we|you)\\s+(?:need|have|has|should|must|gotta|got|want|will|'ll|could|can)\\b|(?:don'?t|do not)\\s+forget|remember|remind|please|let'?s|maybe|call|pick|buy|book|pay|fix|make|take|bring|send|check|order|cancel|renew|ask|clean|move|get)\\b)";
+    const re = new RegExp(',\\s+(?:and\\s+)?(?:also|then|oh)\\s+|\\s+and\\s+(?:also|then|oh)\\s+|\\s+oh\\s+(?:and\\s+)?|,?\\s+and\\s+' + lead + '|;\\s+', 'i');
+    const parts = s.split(re);
+    for (const p of parts) { for (const q of refine(p.trim())) if (q) out.push(q); }
+  }
+  return out;
+}
+
+function cleanTitle(clause, spans) {
+  let s = clause;
+  // remove time phrases (right to left), plus a dangling preposition before them
+  const sorted = [...spans].sort((a, b) => b[0] - a[0]);
+  for (const [a, b] of sorted) {
+    let start = a; const before = s.slice(0, a).match(/\b(?:at|around|about|by|before|after|on|in|for|until|till|this|next)\s*$/i); if (before) start = a - before[0].length;
+    s = s.slice(0, start) + ' ' + s.slice(b);
+  }
+  s = s.replace(/\bbecause\b.*$/i, '').replace(/\b(?:since|so that|cos|'cause)\b.*$/i, '');
+  s = s.replace(FILLER_START, '');
+  for (const re of CUE_STRIP) s = s.replace(re, '');
+  s = s.replace(FILLER_START, '').replace(/\s+/g, ' ').replace(/^[\s,.;:-]+|[\s,.;:!?-]+$/g, '').replace(/\b(?:at|around|about|by|on|in|for|to)$/i, '').trim();
+  s = s.replace(/^to\s+/i, '');
+  if (!s) return '';
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
+function contextOf(clause) {
+  const m = clause.match(/\b(?:because|since|so that|cos|'cause)\s+(.+)$/i);
+  if (!m) return '';
+  const c = m[1].replace(/[\s,.;!?]+$/, '');
+  return c.charAt(0).toUpperCase() + c.slice(1);
+}
+
+let idCounter = 0;
+export function extract(text, now = new Date()) {
+  const items = []; const chat = [];
+  const seen = new Set();
+  for (const clause of splitClauses(text || '')) {
+    const lower = clause.toLowerCase();
+    const when = parseWhen(clause, now);
+    const hasCue = TASK_CUE.some(re => re.test(lower));
+    const isPast = PAST.test(lower) && !hasCue;
+    if ((!hasCue && !when.found) || isPast) { chat.push(clause); continue; }
+    if (!hasCue && when.found && !/\b(coming|arriv|visit|dinner|lunch|meeting|appointment|booking|party|birthday|flight|game|class|pick|drop|call|interview|dentist|doctor|due|deadline|guests?|be at|be there|leave|meet|arrive|start|finish)\b/.test(lower)) { chat.push(clause); continue; }
+    const title = cleanTitle(clause, when.spans);
+    if (!title || title.length < 3) { chat.push(clause); continue; }
+    let category = 'Tasks'; let kind = hasCue ? 'task' : 'event';
+    for (const [name, re] of CATS) { if (re.test(lower)) { category = name; break; } }
+    if (category === 'Ideas & Plans') kind = 'idea'; if (category === 'Important Notes') kind = 'note';
+    const key = title.toLowerCase(); if (seen.has(key)) continue; seen.add(key);
+    const context = contextOf(clause);
+    if (kind === 'idea' || kind === 'note') { when.alarmAt = null; }
+    const needsConfirm = when.found && (when.confidence === 'confirm' || when.precision !== 'exact');
+    items.push({
+      id: 'i' + (++idCounter), kind, category, title, context, source: clause,
+      when: when.found ? when.when : null, precision: when.precision, confidence: when.confidence, alarmAt: when.alarmAt, reasons: when.reasons,
+      needsTime: when.found && !when.when, needsConfirm,
+      notifText: context ? title + ' — ' + context.charAt(0).toLowerCase() + context.slice(1) : title,
+    });
+  }
+  return { items, chat };
+}
+
+// ---------- hand-off to Apple Reminders ----------
+function pad(n) { return String(n).padStart(2, '0'); }
+export function isoLocal(d) { return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()); }
+// One line per reminder:  title|YYYY-MM-DD HH:mm
+export function buildShortcutPayload(items) {
+  return items.filter(i => i.alarmAt).map(i => i.notifText.replace(/\|/g, '/') + '|' + isoLocal(i.alarmAt)).join('\n');
+}
+export function buildShortcutURL(items, name = 'Voice Memory Add') {
+  return 'shortcuts://run-shortcut?name=' + encodeURIComponent(name) + '&input=text&text=' + encodeURIComponent(buildShortcutPayload(items));
+}
+function icsDate(d) { return d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) + 'T' + pad(d.getHours()) + pad(d.getMinutes()) + '00'; }
+export function buildICS(items) {
+  const stamp = new Date().toISOString().replace(/[-:]/g, '').slice(0, 15) + 'Z';
+  const ev = items.filter(i => i.alarmAt).map((i, n) => [
+    'BEGIN:VEVENT', 'UID:vm-' + Date.now() + '-' + n + '@voice-memory.local', 'DTSTAMP:' + stamp,
+    'DTSTART:' + icsDate(i.when || i.alarmAt), 'DTEND:' + icsDate(new Date((i.when || i.alarmAt).getTime() + 15 * 60000)),
+    'SUMMARY:' + i.notifText.replace(/[,;\\]/g, ' '),
+    'BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:' + i.title.replace(/[,;\\]/g, ' '),
+    'TRIGGER;RELATED=START:-PT' + Math.max(0, Math.round(((i.when || i.alarmAt) - i.alarmAt) / 60000)) + 'M', 'END:VALARM', 'END:VEVENT'].join('\r\n'));
+  return ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Voice Memory//Step0//EN', 'CALSCALE:GREGORIAN', ...ev, 'END:VCALENDAR'].join('\r\n');
+}
