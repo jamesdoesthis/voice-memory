@@ -250,6 +250,33 @@ const SORRY = '[\\s,.;]*(?:(?:no|oh|um|uh)[,\\s]+)*(?:i\'?m sorry|sorry|i mean|i
 export function applyCorrections(text) {
   return text.replace(new RegExp('(' + CLK + ')' + SORRY + '(' + CLK + ')', 'gi'), '$2').replace(new RegExp('(' + DAYW + ')' + SORRY + '(' + DAYW + ')', 'gi'), '$2');
 }
+// "I I need to to call" -> "I need to call"   (only small everyday words, so "very very" is left alone)
+const STUTTER = ['i', 'we', 'you', 'he', 'she', 'they', 'it', 'to', 'the', 'a', 'an', 'and', 'in', 'at', 'on', 'of', 'my', 'is', 'are', 'was', 'for', 'so', 'but', 'if'];
+export function collapseRepeats(text) {
+  return text.replace(new RegExp('\\b(' + STUTTER.join('|') + ')(?:(?:\\s*[,…-]|\\.\\.\\.)?\\s+\\1\\b)+', 'gi'), '$1');
+}
+// "call John at 5, no wait, message John"  ->  "message John at 5"   (the new action wins, and keeps the time if it did not give a new one)
+const ACT_MARK = '(?:no(?:,)?\\s+wait|wait(?:,)?\\s+no|no no|i mean|i meant|or rather|make that|sorry)';
+export function applyActionCorrections(text, now = new Date()) {
+  const re = new RegExp('([^.!?\\n]*?\\S)\\s*[,;—–-]\\s*' + ACT_MARK + '[,\\s]+([^.!?\\n]{6,})', 'gi');
+  return text.replace(re, (all, left, right) => {
+    if (!TASK_CUE.some(c => c.test(right.trim().toLowerCase()))) return all;  // the new part must itself sound like something to do
+    const lw = parseWhen(left, now), rw = parseWhen(right, now);
+    if (rw.found || !lw.found) return right.trim();
+    const carried = lw.spans.sort((x, y) => x[0] - y[0]).map(([a, b]) => left.slice(a, b)).join(' ');
+    return right.trim() + ' ' + carried;
+  });
+}
+// "um", "uh" and friends are removed before anything is read
+export function removeFillers(text) { return text.replace(/(^|[\s,.])(?:um+|uh+|erm|er|ah+|hmm+|mm+)(?=[\s,.!?]|$)[,]?/gi, '$1').replace(/\s+,/g, ',').replace(/,\s*,/g, ',').replace(/[ \t]{2,}/g, ' '); }
+// "call the dentist, I mean the doctor, at 3pm"  ->  "call the doctor, at 3pm"
+export function applyNounCorrections(text) {
+  return text.replace(/\b((?:the|my|our|a|an)\s+[a-z'’-]+)\s*[,;—–-]\s*(?:i mean|no wait|sorry|or rather|make that)[,\s]+((?:the|my|our|a|an)\s+[a-z'’-]+)/gi, '$2');
+}
+// "scratch that", "never mind": the thing just before it is dropped
+const UNDO_ONLY = /^(?:(?:oh|um|uh|no|okay|ok|so|wait|hang on)[, ]+)*(?:scratch (?:that|it)|cancel (?:that|it)|forget (?:that|it)|ignore (?:that|it)|delete (?:that|it)|disregard (?:that|it)|remove (?:that|it)|never ?mind(?: that| it)?|take that back)\W*$/i;
+const UNDO_TAIL = /[,;—–-]?\s*\b(?:scratch that|cancel that|never ?mind(?: that)?|forget (?:that|it)|ignore that|disregard that|take that back)\W*$/i;
+
 function splitClauses(text) {
   const out = [];
   text = applyCorrections(text.replace(/([^.!?\s])[ \t]*\n+[ \t]*/g, '$1. '));  // a new line = a new thought
@@ -271,12 +298,14 @@ function cleanTitle(clause, spans) {
     let start = a; const before = s.slice(0, a).match(/\b(?:at|around|about|by|before|after|on|in|for|until|till|this|next)\s*$/i); if (before) start = a - before[0].length;
     s = s.slice(0, start) + ' ' + s.slice(b);
   }
+  if (/\b(?:for|to|if|and|but|so|or|the|a|an|my|our|with|of|that|because|when|while)\W*$/i.test(clause)) s = s.replace(/\bif\b.*$/i, ''); // trailed off mid-thought: drop the unfinished "if ..." tail
   s = s.replace(/\b(?:early |late )?(?:in the|this) (?:morning|afternoon|evening)\b/gi, ' ');
   s = s.replace(/\bbecause\b.*$/i, '').replace(/\b(?:since|so that|cos|'cause)\b.*$/i, '');
   s = s.replace(FILLER_START, '');
   for (let pass = 0; pass < 3; pass++) for (const re of CUE_STRIP) s = s.replace(re, '');
   s = s.replace(/\b(?:from now|right now|from here)\b/gi, ' ');
-  s = s.replace(FILLER_START, '').replace(/\s+/g, ' ').replace(/^[\s,.;:-]+|[\s,.;:!?-]+$/g, '').replace(/\b(?:at|around|about|by|on|in|for|to)$/i, '').trim();
+  s = s.replace(FILLER_START, '').replace(/\s+/g, ' ').replace(/^[\s,.;:-]+|[\s,.;:!?-]+$/g, '').trim();
+  for (let k = 0; k < 3; k++) s = s.replace(/\s+(?:at|around|about|by|on|in|for|to|if|and|but|so|or|the|a|an|my|our|with|of|that|because|then|when|while|from)$/i, '').replace(/[\s,.;:!?-]+$/, '').trim();
   s = s.replace(/^to\s+/i, '');
   if (!s) return '';
   return s.charAt(0).toUpperCase() + s.slice(1);
@@ -293,7 +322,14 @@ let idCounter = 0;
 export function extract(text, now = new Date()) {
   const items = []; const chat = [];
   const seen = new Set();
-  for (const clause of splitClauses(text || '')) {
+  text = collapseRepeats(applyNounCorrections(applyActionCorrections(applyCorrections(removeFillers(text || '')), now)));
+  for (const clause of splitClauses(text)) {
+    if (UNDO_ONLY.test(clause.trim())) { // "scratch that": drop the item before it
+      const last = items.pop(); if (last) { seen.delete(last.title.toLowerCase()); chat.push('(you said "' + clause.replace(/[.!]+$/, '').trim() + '": dropped "' + last.title + '")'); }
+      continue;
+    }
+    if (UNDO_TAIL.test(clause) && clause.replace(UNDO_TAIL, '').trim().length > 0) { chat.push(clause + ' (dropped)'); continue; } // "call John at 5, scratch that"
+
     const lower = clause.toLowerCase();
     const when = parseWhen(clause, now);
     const hasCue = TASK_CUE.some(re => re.test(lower));
