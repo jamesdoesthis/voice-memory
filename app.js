@@ -1,6 +1,6 @@
 // Voice Memory · Step 0 test page.
 // Everything runs on this phone. The only possible outside request is the one-time model download (you tap for it).
-import { extract, buildShortcutURL, buildICS, fmtWhen, setBedtime, fixWords, parseWordList } from './rules.js';
+import { extract, buildShortcutURL, buildICS, fmtWhen, isoLocal, setBedtime, fixWords, parseWordList } from './rules.js';
 
 const $ = (s) => document.querySelector(s);
 const qs = new URLSearchParams(location.search);
@@ -25,7 +25,7 @@ function netChip() { chipNet.textContent = navigator.onLine ? 'Online' : 'Offlin
 netChip(); addEventListener('online', netChip); addEventListener('offline', netChip);
 chip('wake lock: ' + ('wakeLock' in navigator ? 'yes' : 'no'), 'wakeLock' in navigator ? 'good' : 'warn');
 chip('worklet: ' + (window.AudioWorklet ? 'yes' : 'no'), window.AudioWorklet ? 'good' : 'warn');
-chip('update 5', 'good'); // if this chip is missing at the top of the page, the phone is still running an older app.js
+chip('update 9', 'good'); // if this chip is missing at the top of the page, the phone is still running an older app.js
 if (STUB) chip('TEST MODE', 'warn');
 
 log('UA:', navigator.userAgent);
@@ -272,7 +272,7 @@ const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
 const DEFAULT_WORDS = 'Path of Exile = path of exhale, pass of exile\nDota = dota 2, dotah\nNana = nanna';
 function applyBedtime() { const [h, m] = ($('#bedtime').value || '23:00').split(':').map(Number); setBedtime(h, m); }
 $('#bedtime').value = lsGet('vm.bedtime', '23:00'); applyBedtime();
-$('#bedtime').onchange = () => { lsSet('vm.bedtime', $('#bedtime').value); applyBedtime(); log('bedtime set to', $('#bedtime').value); if ($('#brainText').value.trim()) runBrain(); };
+$('#bedtime').onchange = () => { lsSet('vm.bedtime', $('#bedtime').value); applyBedtime(); log('bedtime set to', $('#bedtime').value); if ($('#brainText').value.trim() && !cards.some((c) => c.edited || c.added)) runBrain(true); };
 $('#words').value = lsGet('vm.words', DEFAULT_WORDS); wordList = parseWordList($('#words').value);
 $('#btnSaveWords').onclick = () => { lsSet('vm.words', $('#words').value); wordList = parseWordList($('#words').value); $('#wordsNote').textContent = 'Saved ✓ (' + wordList.length + ' words)'; log('my words saved:', wordList.length); };
 
@@ -281,35 +281,79 @@ const normT = (t) => String(t).toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 function loadSent() { try { const cut = Date.now() - 3 * 86400000; return JSON.parse(lsGet('vm.sent', '[]')).filter((x) => x && x.t > cut); } catch (e) { return []; } }
 function wasSent(i, sent) { const al = i.alarmAt.getTime(); return sent.some((x) => x.k === normT(i.title) && Math.abs(x.a - al) <= 20 * 60000); }
 
-// ---------- brain ----------
-let lastItems = [];
-function runBrain() {
-  const now = new Date(); const r = extract($('#brainText').value, now); lastItems = r.items;
-  const out = $('#brainOut'); out.innerHTML = ''; const sent = loadSent();
-  if (!$('#brainText').value.trim()) { out.innerHTML = '<p class="note">Nothing here yet.</p>'; lastItems = []; }
-  else if (!r.items.length) out.innerHTML = '<p class="note">No to-dos found. (This is plain chat.)</p>';
-  for (const i of r.items) {
-    const d = document.createElement('div'); d.className = 'item';
-    const h = document.createElement('h3'); h.textContent = i.title; d.appendChild(h);
-    const tag = (txt, cls) => { const s = document.createElement('span'); s.className = 'tag ' + (cls || ''); s.textContent = txt; d.appendChild(s); };
-    tag(i.category);
-    if (i.when) tag((i.alarmAt ? 'Alarm ' + fmtWhen(i.alarmAt, now) : 'Time ' + fmtWhen(i.when, now)), i.needsConfirm ? 't-confirm' : 't-ok');
-    else if (i.needsTime) tag('When? needs a time', 't-confirm'); else tag('No time', '');
-    if (i.needsConfirm || i.needsTime) tag('quick check needed', 't-confirm');
-    if (i.alarmAt && wasSent(i, sent)) tag('Sent ✓', 't-ok');
-    if (i.context) { const p = document.createElement('p'); p.textContent = 'Because: ' + i.context; d.appendChild(p); }
-    if (i.reasons.length) { const p = document.createElement('p'); p.textContent = i.reasons.join(' · '); d.appendChild(p); }
-    const p2 = document.createElement('p'); p2.textContent = 'You said: "' + i.source + '"'; d.appendChild(p2);
-    out.appendChild(d);
-  }
-  if (r.chat.length) { const dt = document.createElement('details'); const s = document.createElement('summary'); s.textContent = r.chat.length + (r.chat.length === 1 ? ' bit' : ' bits') + ' treated as plain chat'; dt.appendChild(s); const p = document.createElement('p'); p.className = 'note'; p.textContent = r.chat.join('  ·  '); dt.appendChild(p); out.appendChild(dt); }
-  const withAlarm = r.items.filter((i) => i.alarmAt);
-  const fresh = withAlarm.filter((i) => !wasSent(i, sent));
-  $('#btnSendItems').disabled = !fresh.length; $('#btnICS').disabled = !withAlarm.length;
-  $('#btnSendItems').textContent = fresh.length ? 'Send ' + fresh.length + (fresh.length === 1 ? ' reminder' : ' reminders') : withAlarm.length ? 'All sent ✓' : 'Send the found items';
-  log('brain found', r.items.length, 'items,', withAlarm.length, 'with alarms');
+// ---------- brain + editable cards ----------
+let cards = [];                                   // what the cards on screen stand for; edits change these
+const visible = () => cards.filter((c) => !c.removed);
+const toInput = (d) => isoLocal(d).replace(' ', 'T');
+const nextFullHour = () => { const d = new Date(); d.setMinutes(0, 0, 0); d.setHours(d.getHours() + 1); if (d.getTime() - Date.now() < 30 * 60000) d.setHours(d.getHours() + 1); return d; };
+const sendable = (c, sent) => !c.removed && c.title.trim().length >= 2 && c.alarmAt && c.alarmAt.getTime() > Date.now() && !wasSent(c, sent);
+
+function runBrain(force) {
+  if (!force && cards.some((c) => !c.removed && (c.edited || c.added)) && !confirm('Finding the to-dos again will replace the changes you made to the cards. Continue?')) return;
+  const r = extract($('#brainText').value, new Date());
+  cards = $('#brainText').value.trim() ? r.items.map((i) => ({ ...i, edited: false, removed: false })) : [];
+  chatBits = $('#brainText').value.trim() ? r.chat : [];
+  renderCards(); log('brain found', r.items.length, 'items,', r.items.filter((i) => i.alarmAt).length, 'with alarms');
 }
-$('#btnBrain').onclick = runBrain;
+let chatBits = [];
+function renderCards() {
+  const out = $('#brainOut'); out.innerHTML = '';
+  if (!$('#brainText').value.trim() && !cards.length) out.innerHTML = '<p class="note">Nothing here yet.</p>';
+  else if (!visible().length && !chatBits.length && !cards.length) out.innerHTML = '<p class="note">No to-dos found. (This is plain chat.)</p>';
+  else if (!visible().length && !cards.length) out.innerHTML = '<p class="note">No to-dos found.</p>';
+  for (const c of cards) { if (!c.removed) out.appendChild(buildCard(c)); }
+  for (const c of cards) if (!c.removed && c.fit) c.fit();
+  if (chatBits.length) { const dt = document.createElement('details'); const s = document.createElement('summary'); s.textContent = chatBits.length + (chatBits.length === 1 ? ' bit' : ' bits') + ' treated as plain chat'; dt.appendChild(s); const p = document.createElement('p'); p.className = 'note'; p.textContent = chatBits.join('  ·  '); dt.appendChild(p); out.appendChild(dt); }
+  refreshAll();
+}
+function buildCard(c) {
+  const d = document.createElement('div'); d.className = 'item'; c.el = d;
+  const t = document.createElement('textarea'); t.rows = 1; t.className = 'ed-title'; t.value = c.title; t.placeholder = 'What to remember'; t.setAttribute('aria-label', 'What to remember'); d.appendChild(t);
+  c.fit = () => { t.style.height = 'auto'; t.style.height = (t.scrollHeight + 2) + 'px'; };
+  t.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); t.blur(); } });
+  const row = document.createElement('div'); row.className = 'ed-row';
+  const lab = document.createElement('label'); lab.textContent = 'Buzzes at'; row.appendChild(lab);
+  const tm = document.createElement('input'); tm.type = 'datetime-local'; tm.className = 'ed-time'; tm.setAttribute('aria-label', 'When it buzzes'); if (c.alarmAt) tm.value = toInput(c.alarmAt); row.appendChild(tm);
+  d.appendChild(row);
+  const foot = document.createElement('div'); foot.className = 'ed-foot'; d.appendChild(foot);
+  const tags = document.createElement('div'); tags.className = 'ed-tags'; foot.appendChild(tags); c.tagsEl = tags;
+  const del = document.createElement('button'); del.className = 'ed-del'; del.textContent = 'Remove'; foot.appendChild(del);
+  if (c.context) { const p = document.createElement('p'); p.textContent = 'Because: ' + c.context; d.appendChild(p); c.ctxEl = p; }
+  const why = document.createElement('p'); why.className = 'ed-why'; d.appendChild(why); c.whyEl = why;
+  if (c.source) { const p2 = document.createElement('p'); p2.textContent = 'You said: "' + c.source + '"'; d.appendChild(p2); }
+  t.addEventListener('input', () => { t.value = t.value.replace(/\n/g, ' '); c.fit(); c.title = t.value; c.notifText = t.value.trim(); c.context = ''; if (c.ctxEl) { c.ctxEl.remove(); c.ctxEl = null; } c.edited = true; refreshAll(); });
+  tm.addEventListener('change', () => {
+    c.edited = true;
+    if (!tm.value) { c.alarmAt = null; c.when = null; c.needsTime = true; }
+    else { const v = new Date(tm.value); if (!isNaN(v)) { c.alarmAt = v; c.when = v; c.needsTime = false; c.needsConfirm = false; c.precision = 'exact'; c.timeSet = true; } }
+    refreshAll();
+  });
+  del.addEventListener('click', () => { c.removed = true; d.remove(); log('removed card:', c.title); refreshAll(); });
+  return d;
+}
+function refreshAll() {
+  const sent = loadSent(); const now = Date.now();
+  for (const c of cards) {
+    if (c.removed || !c.tagsEl) continue;
+    const tags = c.tagsEl; tags.innerHTML = '';
+    const tag = (txt, cls) => { const s = document.createElement('span'); s.className = 'tag ' + (cls || ''); s.textContent = txt; tags.appendChild(s); };
+    tag(c.category || 'Tasks');
+    if (c.alarmAt && c.alarmAt.getTime() <= now) tag('that time has passed', 't-confirm');
+    else if (!c.alarmAt) tag('no time yet: pick one to get a reminder', 't-confirm');
+    else if ((c.needsConfirm || c.needsTime) && !c.timeSet) tag('quick check needed', 't-confirm');
+    if (c.alarmAt && wasSent(c, sent)) tag('Sent ✓', 't-ok');
+    c.whyEl.textContent = c.timeSet ? '' : (c.reasons || []).join(' · ');
+  }
+  const ready = visible().filter((c) => sendable(c, sent)); const withAlarm = visible().filter((c) => c.alarmAt && c.title.trim().length >= 2);
+  $('#btnSendItems').disabled = !ready.length; $('#btnICS').disabled = !withAlarm.length;
+  $('#btnSendItems').textContent = ready.length ? 'Send ' + ready.length + (ready.length === 1 ? ' reminder' : ' reminders') : withAlarm.length ? (withAlarm.every((c) => wasSent(c, sent)) ? 'All sent ✓' : 'Nothing to send yet') : 'Send the found items';
+}
+$('#btnBrain').onclick = () => runBrain();
+$('#btnAddCard').onclick = () => {
+  const d = nextFullHour();
+  const c = { title: '', notifText: '', category: 'Tasks', kind: 'task', context: '', source: '', when: d, alarmAt: d, precision: 'exact', confidence: 'high', reasons: [], needsTime: false, needsConfirm: false, edited: true, added: true, removed: false, timeSet: true };
+  cards.push(c); renderCards(); const inp = c.el.querySelector('.ed-title'); inp.scrollIntoView({ block: 'center', behavior: 'smooth' }); inp.focus();
+};
 
 // ---------- hand-off to Reminders ----------
 function openShortcut(items) {
@@ -320,20 +364,20 @@ function openShortcut(items) {
   a.click();
 }
 $('#btnSendItems').onclick = () => {
-  const sent = loadSent(); const fresh = lastItems.filter((i) => i.alarmAt && !wasSent(i, sent));
+  const sent = loadSent(); const fresh = visible().filter((c) => sendable(c, sent));
   if (!fresh.length) { $('#sentNote').textContent = 'Nothing new to send: everything here was already sent.'; return; }
-  for (const i of fresh) sent.push({ k: normT(i.title), a: i.alarmAt.getTime(), t: Date.now() });
+  for (const c of fresh) sent.push({ k: normT(c.title), a: c.alarmAt.getTime(), t: Date.now() });
   lsSet('vm.sent', JSON.stringify(sent));
   const hm = new Date().toLocaleTimeString('en-AU', { hour: 'numeric', minute: '2-digit', hour12: true });
   $('#sentNote').textContent = 'Sent ' + fresh.length + (fresh.length === 1 ? ' reminder' : ' reminders') + ' to Apple Reminders at ' + hm + '. Check the Reminders app.';
-  openShortcut(fresh); runBrain();
+  openShortcut(fresh.map((c) => ({ title: c.title.trim(), notifText: (c.notifText || c.title).trim(), alarmAt: c.alarmAt, when: c.when }))); refreshAll();
 };
-$('#btnForgetSent').onclick = () => { lsSet('vm.sent', '[]'); $('#sentNote').textContent = 'Forgot the sent list. The next tap will send everything again.'; log('sent list cleared'); runBrain(); };
+$('#btnForgetSent').onclick = () => { lsSet('vm.sent', '[]'); $('#sentNote').textContent = 'Forgot the sent list. The next tap will send everything again.'; log('sent list cleared'); refreshAll(); };
 $('#btnICS').onclick = () => {
-  const blob = new Blob([buildICS(lastItems)], { type: 'text/calendar' }); const url = URL.createObjectURL(blob);
+  const blob = new Blob([buildICS(visible().filter((c) => c.alarmAt && c.title.trim()))], { type: 'text/calendar' }); const url = URL.createObjectURL(blob);
   const holder = $('#remLink'); holder.innerHTML = ''; const a = document.createElement('a'); a.className = 'btn'; a.href = url; a.textContent = 'Open calendar file'; holder.appendChild(a); a.click();
 };
 
 $('#btnCopyLog').onclick = async () => { try { await navigator.clipboard.writeText(logEl.textContent); log('log copied'); } catch (e) { log('copy failed:', e.message); } };
-runBrain();
-window.__vm = { extract, get ready() { return modelReady; }, get transcript() { return transcript; }, get inflight() { return inflight; }, get items() { return lastItems; } };
+runBrain(true);
+window.__vm = { extract, get ready() { return modelReady; }, get transcript() { return transcript; }, get inflight() { return inflight; }, get items() { return visible(); } };

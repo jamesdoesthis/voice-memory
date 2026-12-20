@@ -53,7 +53,15 @@ textarea{min-height:110px;resize:vertical;line-height:1.4}
 .seg.pending{opacity:.6;border-left-color:var(--warn)}
 .item{background:var(--card2);border:1px solid var(--line);border-radius:14px;padding:12px;margin:10px 0}
 .item h3{margin:0 0 4px;font-size:17px}
-input[type=time]{font:inherit;font-size:18px;color:var(--text);background:var(--card2);border:1px solid var(--line);border-radius:12px;padding:8px 12px;color-scheme:dark}
+input[type=time],input[type=datetime-local]{font:inherit;font-size:18px;color:var(--text);background:var(--card2);border:1px solid var(--line);border-radius:12px;padding:8px 12px;color-scheme:dark}
+.ed-title{display:block;min-height:0;width:100%;box-sizing:border-box;resize:none;overflow:hidden;font:inherit;font-size:17px;font-weight:600;line-height:1.3;color:var(--text);background:var(--card);border:1px solid var(--line);border-radius:10px;padding:9px 11px;margin:0 0 8px}
+.ed-row{display:flex;flex-direction:column;align-items:stretch;gap:4px;margin:0 0 8px}
+.ed-row label{font-size:13px;color:var(--muted)}
+.ed-time{min-width:0;width:100%;box-sizing:border-box;font-size:17px}
+.ed-foot{display:flex;align-items:flex-start;gap:8px}
+.ed-tags{flex:1;min-width:0}
+.ed-del{flex:none;color:var(--bad);padding:6px 12px;font-size:14px}
+.ed-why:empty{display:none}
 .tag{display:inline-block;font-size:11px;padding:2px 8px;border-radius:99px;border:1px solid var(--line);color:var(--muted);margin:0 6px 4px 0}
 .tag.t-confirm{color:var(--warn);border-color:rgba(255,181,74,.4)}
 .tag.t-ok{color:var(--good);border-color:rgba(55,211,154,.4)}
@@ -112,6 +120,8 @@ code{background:var(--card2);padding:1px 6px;border-radius:6px;font-size:12.5px}
   <textarea id="brainText" aria-label="Text to analyse" placeholder="Record something in step 2 and tap &quot;Find to-dos from this&quot;. Or type or paste a few sentences here."></textarea>
   <div class="row" style="margin-top:10px"><button id="btnBrain" class="primary">Find the to-dos</button></div>
   <div id="brainOut"></div>
+  <div class="row" style="margin-top:10px"><button id="btnAddCard">+ Add a reminder myself</button></div>
+  <p class="note">Anything on a card can be changed: tap the words to retype them, tap the time to pick another one, or tap Remove. Only the reminders you leave here are sent.</p>
 </section>
 
 <section class="card" id="cRem">

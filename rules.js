@@ -214,7 +214,7 @@ export function fmtWhen(d, now = new Date()) {
 const TASK_CUE = [
   /\b(need|needs|needed)\s+to\b/, /\b(have|has|got)\s+to\b/, /\bgotta\b/, /\bmust\b/, /\bshould\b/, /\bought to\b/, /\bsupposed to\b/,
   /\b(don'?t|do not) forget\b/, /\bremember to\b/, /\bremind me\b/, /\bmake sure\b/, /\blet'?s\b/, /\bwe could\b/, /\bwant to\b|\bwanna\b/,
-  /\b(going to|gonna)\b/, /\bwe'?ll\b|\bi'?ll\b/, /\b(?:we|i) will\b/, /\b(can|could|will) you\b/, /\bplease\b/, /\bbetter\b/,
+  /\b(going to|gonna)\b/, /\bwe'?ll\b|\bi'?ll\b/, /\b(?:we|i) will(?! be\b)/, /\b(can|could|will) you\b/, /\bplease\b/, /\bbetter\b/,
   /^(?:and |also |oh |so |then |maybe |ok |okay )*(call|ring|phone|email|text|message|pay|book|buy|get|fix|move|clean|bring|take|send|check|order|cancel|renew|ask|organi[sz]e|schedule|pick|drop|collect|return|water|feed|wash|pack|charge|print|post|submit|sign|reply|follow|arrange|confirm|change|replace|sort|find|grab|lock|put|set|prepare|cook|bake|tidy|empty|mow|vacuum|stop|be|meet|leave|arrive|go|head|come|walk|drive|visit|see|wait|start|finish|do|have|keep|let|use|try|look|read|watch|write|plan|talk|speak)\b/,
 ];
 const PAST = /\b(yesterday|last (?:night|week|month|year)|ago|was|were|went|had|did|already)\b/;
@@ -277,8 +277,30 @@ export function applyNounCorrections(text) {
 const UNDO_ONLY = /^(?:(?:oh|um|uh|no|okay|ok|so|wait|hang on)[, ]+)*(?:scratch (?:that|it)|cancel (?:that|it)|forget (?:that|it)|ignore (?:that|it)|delete (?:that|it)|disregard (?:that|it)|remove (?:that|it)|never ?mind(?: that| it)?|take that back)\W*$/i;
 const UNDO_TAIL = /[,;—–-]?\s*\b(?:scratch that|cancel that|never ?mind(?: that)?|forget (?:that|it)|ignore that|disregard that|take that back)\W*$/i;
 
+// A piece of speech can end right before the time ("...message brother" / "10pm."). If a new line is only a time, glue it to the line before.
+function isTimeOnly(frag) {
+  const w = parseWhen(frag, new Date());
+  if (!w.found) return false;
+  let s = frag;
+  for (const [a, b] of [...w.spans].sort((x, y) => y[0] - x[0])) s = s.slice(0, a) + ' ' + s.slice(b);
+  return s.replace(/\b(?:at|around|about|by|before|after|on|in|for|until|till|this|next|maybe|like|or|so|then|and)\b/gi, ' ').replace(/[^a-z]/gi, '') === '';
+}
+function stitchTimeOnly(text) {
+  const lines = text.split(/\n+/).map(l => l.trim()).filter(Boolean);
+  const out = [];
+  for (const line of lines) {
+    const prev = out.length ? out[out.length - 1] : '';
+    const first = (line.match(/^[^.!?]*[.!?]?/) || [''])[0].trim();
+    const lastSentence = (prev.split(/(?<=[.!?])\s+/).pop() || '').split(/\s+(?:and then|then|and also|and|also)\s+|[,;]\s*/i).pop() || '';
+    if (prev && !/[.!?]$/.test(prev) && first && isTimeOnly(first) && !parseWhen(lastSentence, new Date()).found) out[out.length - 1] = prev + ' ' + line;
+    else out.push(line);
+  }
+  return out.join('\n');
+}
+
 function splitClauses(text) {
   const out = [];
+  text = stitchTimeOnly(text);
   text = applyCorrections(text.replace(/([^.!?\s])[ \t]*\n+[ \t]*/g, '$1. '));  // a new line = a new thought
   const sentences = text.replace(/\s+/g, ' ').trim().split(/(?<=[.!?])\s+/);
   for (const s of sentences) {
@@ -301,6 +323,7 @@ function cleanTitle(clause, spans) {
   if (/\b(?:for|to|if|and|but|so|or|the|a|an|my|our|with|of|that|because|when|while)\W*$/i.test(clause)) s = s.replace(/\bif\b.*$/i, ''); // trailed off mid-thought: drop the unfinished "if ..." tail
   s = s.replace(/\b(?:early |late )?(?:in the|this) (?:morning|afternoon|evening)\b/gi, ' ');
   s = s.replace(/\bbecause\b.*$/i, '').replace(/\b(?:since|so that|cos|'cause)\b.*$/i, '');
+  s = s.replace(/^\s*((?:i|we)\s+)(?:(?:actually|still|also|definitely|really|just|now|probably|totally|obviously|simply|then)\s+)+/i, '$1'); // "I actually need to buy milk" -> "I need to buy milk"
   s = s.replace(FILLER_START, '');
   for (let pass = 0; pass < 3; pass++) for (const re of CUE_STRIP) s = s.replace(re, '');
   s = s.replace(/\b(?:from now|right now|from here)\b/gi, ' ');
@@ -340,6 +363,8 @@ export function extract(text, now = new Date()) {
     if (!when.found && /^(?:where|when|what|how|why|who|which)\b/i.test(clause.replace(FILLER_START, ''))) { chat.push(clause); continue; }
     const title = cleanTitle(clause, when.spans);
     if (!title || title.length < 3) { chat.push(clause); continue; }
+    // "Stuff I need to do tonight." is a heading for the list that follows, not a to-do
+    if (/^(?:stuff|things?|everything|anything|something|some things|a few things|a couple of things|the stuff|the things|all the things|all the stuff)\b.*\b(?:do|get|buy|fix|sort|finish|handle|bring|take)$/i.test(title)) { chat.push(clause); continue; }
     // "let's try this one", "okay let's test it": talking about the app itself, not a to-do
     if (!when.found && /^(?:try|test|check|see|do|start|begin|go|look)(?:\s+(?:this|that|it|one|these|those|here|now|again|first|out))+$/i.test(title)) { chat.push(clause); continue; }
     let category = 'Tasks'; let kind = hasCue ? 'task' : 'event';
