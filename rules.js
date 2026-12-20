@@ -278,6 +278,21 @@ const UNDO_ONLY = /^(?:(?:oh|um|uh|no|okay|ok|so|wait|hang on)[, ]+)*(?:scratch 
 const UNDO_TAIL = /[,;—–-]?\s*\b(?:scratch that|cancel that|never ?mind(?: that)?|forget (?:that|it)|ignore that|disregard that|take that back)\W*$/i;
 
 // A piece of speech can end right before the time ("...message brother" / "10pm."). If a new line is only a time, glue it to the line before.
+// Glue the pieces of one recording into one flowing paragraph. A pause where the recorder cut is NOT a new thought.
+// Only when the next piece clearly starts a new to-do ("I need to...", "remind me...") and the last one stopped without an ending, put in a full stop.
+const NEW_THOUGHT = /^(?:(?:i|we|you)\s+(?:need|have to|has to|should|must|gotta|got to|want to|will|'ll)\b|remember\b|remind\b|don'?t forget\b|please\b|let'?s\b|(?:call|pick|buy|book|pay|fix|make|take|bring|send|check|order|cancel|renew|ask|clean|move|get|message|text|email|ring)\s)/i;
+const DANGLING = /\b(?:and|or|but|so|then|to|the|a|an|of|at|on|in|for|with|from|by|my|our|your|his|her|their|that|because|if|when|while|also|around|about|before|after|until|till|than|as|is|are|was|were|be|will)$/i;
+export function joinPieces(pieces) {
+  let out = '';
+  for (let p of pieces || []) {
+    p = String(p || '').replace(/\s+/g, ' ').trim(); if (!p) continue;
+    if (!out) { out = p; continue; }
+    const ended = /[.!?]["')\]]*$/.test(out);
+    out += (!ended && !DANGLING.test(out) && NEW_THOUGHT.test(p) ? '. ' : ' ') + p;
+  }
+  return out;
+}
+
 function isTimeOnly(frag) {
   const w = parseWhen(frag, new Date());
   if (!w.found) return false;
@@ -309,7 +324,14 @@ function splitClauses(text) {
     const parts = s.split(re);
     for (const p of parts) { for (const q of refine(p.trim())) if (q) out.push(q); }
   }
-  return out;
+  // "...message brother." + "10pm." : a sentence that is only a time belongs to the one before it
+  const merged = [];
+  for (const c of out) {
+    const prev = merged.length ? merged[merged.length - 1] : '';
+    if (prev && c.length < 40 && isTimeOnly(c) && !parseWhen(prev, new Date()).found && TASK_CUE.some((re) => re.test(prev.toLowerCase()))) merged[merged.length - 1] = prev.replace(/[.!?]+$/, '') + ' ' + c;
+    else merged.push(c);
+  }
+  return merged;
 }
 
 function cleanTitle(clause, spans) {

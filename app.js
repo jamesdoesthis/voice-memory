@@ -1,6 +1,6 @@
 // Voice Memory · Step 0 test page.
 // Everything runs on this phone. The only possible outside request is the one-time model download (you tap for it).
-import { extract, buildShortcutURL, buildICS, fmtWhen, isoLocal, setBedtime, fixWords, parseWordList } from './rules.js';
+import { extract, joinPieces, buildShortcutURL, buildICS, fmtWhen, isoLocal, setBedtime, fixWords, parseWordList } from './rules.js';
 
 const $ = (s) => document.querySelector(s);
 const qs = new URLSearchParams(location.search);
@@ -25,7 +25,7 @@ function netChip() { chipNet.textContent = navigator.onLine ? 'Online' : 'Offlin
 netChip(); addEventListener('online', netChip); addEventListener('offline', netChip);
 chip('wake lock: ' + ('wakeLock' in navigator ? 'yes' : 'no'), 'wakeLock' in navigator ? 'good' : 'warn');
 chip('worklet: ' + (window.AudioWorklet ? 'yes' : 'no'), window.AudioWorklet ? 'good' : 'warn');
-chip('update 9', 'good'); // if this chip is missing at the top of the page, the phone is still running an older app.js
+chip('update 10', 'good'); // if this chip is missing at the top of the page, the phone is still running an older app.js
 if (STUB) chip('TEST MODE', 'warn');
 
 log('UA:', navigator.userAgent);
@@ -156,7 +156,10 @@ class Segmenter { // cuts the stream at pauses so words are not chopped in half
     if (isSpeech) { this.speech++; this.speechTotal++; this.winSpeech++; this.silence = 0; this.had = true; } else this.silence++;
     if (!this.had && this.frames.length > 15) this.frames.shift();
     const n = this.frames.length;
-    if (this.had && ((n >= 500 && this.silence >= 25) || n >= 1250)) this.flush(); // pieces of 10-25 s: Whisper costs about the same for any length up to 30 s
+    // v4: cut where you really stopped talking, not at every small pause. A long pause (1.2 s) is enough after 10 s of speech;
+    // only when a piece gets long do shorter pauses count. Whisper costs about the same for any length up to 30 s.
+    const need = n >= 1250 ? 13 : n >= 900 ? 25 : n >= 500 ? 60 : Infinity;
+    if (this.had && (this.silence >= need || n >= 1450)) this.flush();
   }
   flush() {
     if (this.had && this.speech >= 12) {
@@ -263,8 +266,8 @@ function onResult(m) {
 }
 function segError(id, msg) { inflight = Math.max(0, inflight - 1); const el = segEls.get(id); if (el) { el.classList.remove('pending'); el.firstChild.textContent = 'This piece failed: ' + msg; } refreshStats(); if (!recording && inflight === 0) finishUp(); }
 function finishUp() { $('#btnCopyT').disabled = !transcript.length; $('#btnToBrain').disabled = !transcript.length; log('ALL DONE. Overall speed', audioSecsDone ? (computeMsDone / 1000 / audioSecsDone).toFixed(2) + '× real time' : 'n/a'); }
-$('#btnCopyT').onclick = async () => { try { await navigator.clipboard.writeText(transcript.join('\n')); log('transcript copied'); } catch (e) { log('copy failed', e.message); } };
-$('#btnToBrain').onclick = () => { $('#brainText').value = transcript.join('\n'); $('#cBrain').scrollIntoView({ behavior: 'smooth' }); runBrain(); };
+$('#btnCopyT').onclick = async () => { try { await navigator.clipboard.writeText(joinPieces(transcript)); log('transcript copied'); } catch (e) { log('copy failed', e.message); } };
+$('#btnToBrain').onclick = () => { $('#brainText').value = joinPieces(transcript); $('#cBrain').scrollIntoView({ behavior: 'smooth' }); runBrain(); };
 
 // ---------- my settings (saved only on this phone) ----------
 const lsGet = (k, d) => { try { const v = localStorage.getItem(k); return v === null ? d : v; } catch (e) { return d; } };
