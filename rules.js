@@ -26,6 +26,7 @@ function mer(s) { return /^p/i.test(s) ? 'pm' : /^a/i.test(s) ? 'am' : null; }
 
 // ---------- time understanding ----------
 // Returns { found, spans, when, precision, confidence, alarmAt, reasons }
+export const RULES_VERSION = 11;
 export function parseWhen(text, now = new Date()) {
   let t = text.toLowerCase();
   const spans = [];

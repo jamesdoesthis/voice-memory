@@ -1,18 +1,46 @@
 // Voice Memory · Step 0 test page.
 // Everything runs on this phone. The only possible outside request is the one-time model download (you tap for it).
-import { extract, joinPieces, buildShortcutURL, buildICS, fmtWhen, isoLocal, setBedtime, fixWords, parseWordList } from './rules.js';
+import * as R from './rules.js';   // read as a bundle so that an old rules.js shows a clear message instead of a blank page
+const { extract, buildShortcutURL, buildICS, fmtWhen, isoLocal, setBedtime, fixWords, parseWordList } = R;
+const joinPieces = R.joinPieces || ((p) => p.join(' '));
+const APP_VERSION = 11;
 
 const $ = (s) => document.querySelector(s);
 const qs = new URLSearchParams(location.search);
 const STUB = qs.get('stub') === '1'; // test mode used while developing: no real speech model
 
-// ---------- log ----------
+const lsGet = (k, d) => { try { const v = localStorage.getItem(k); return v === null ? d : v; } catch (e) { return d; } };
+const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
+function banner(text, cls) { // a clear message at the top of the page
+  try {
+    const d = document.createElement('div'); d.className = 'status ' + (cls || 'bad'); d.setAttribute('role', 'alert');
+    d.style.cssText = 'margin:10px 0;padding:12px 14px;border:1px solid currentColor;border-radius:12px;font-size:15px;line-height:1.45';
+    d.textContent = text; const a = $('#chips'); if (a && a.parentNode) a.parentNode.insertBefore(d, a.nextSibling); else document.body.prepend(d); return d;
+  } catch (e) {}
+}
+// all three files must be from the same download
+{
+  const metaV = document.querySelector('meta[name="vm-version"]'); const stale = [];
+  if (!metaV || metaV.content !== String(APP_VERSION)) stale.push('index.html');
+  if (R.RULES_VERSION !== APP_VERSION) stale.push('rules.js');
+  if (stale.length) banner('These files on the phone are out of date: ' + stale.join(' and ') + '. In GitHub, upload all 3 files (app.js, rules.js, index.html) from the newest download, wait a minute, then fully close and reopen the app.');
+}
+
+// ---------- log (the last 70 lines are also kept on the phone, so they survive a restart) ----------
 const logEl = $('#log');
 const t00 = performance.now();
+const prevLog = lsGet('vm.log', ''); const ring = [];
+const clock = () => new Date().toLocaleTimeString('en-AU', { hour12: false });
 function log(...a) {
   const line = '[' + ((performance.now() - t00) / 1000).toFixed(1).padStart(6) + 's] ' + a.join(' ');
   logEl.textContent += line + '\n'; logEl.scrollTop = logEl.scrollHeight; console.log(line);
+  ring.push(clock() + ' ' + line); if (ring.length > 70) ring.shift(); lsSet('vm.log', ring.join('\n'));
 }
+if (prevLog.trim()) { // what happened right before the app last closed
+  try { const dt = document.createElement('details'); dt.id = 'prevLogBox'; dt.innerHTML = '<summary>Log from before the app last closed or restarted (send me a screenshot if it keeps restarting)</summary><pre style="white-space:pre-wrap;font-size:11px;max-height:260px;overflow:auto"></pre>'; dt.lastChild.textContent = prevLog; const host = logEl.closest('details'); host.parentNode.insertBefore(dt, host); } catch (e) {}
+}
+window.addEventListener('pagehide', () => log('PAGE HIDDEN OR CLOSING (pagehide)'));
+window.addEventListener('pageshow', (e) => log('page shown', e.persisted ? '(restored from the phone\'s page cache)' : ''));
 window.addEventListener('error', (e) => log('PAGE ERROR:', e.message));
 window.addEventListener('unhandledrejection', (e) => log('PROMISE ERROR:', (e.reason && e.reason.message) || e.reason));
 
@@ -25,7 +53,7 @@ function netChip() { chipNet.textContent = navigator.onLine ? 'Online' : 'Offlin
 netChip(); addEventListener('online', netChip); addEventListener('offline', netChip);
 chip('wake lock: ' + ('wakeLock' in navigator ? 'yes' : 'no'), 'wakeLock' in navigator ? 'good' : 'warn');
 chip('worklet: ' + (window.AudioWorklet ? 'yes' : 'no'), window.AudioWorklet ? 'good' : 'warn');
-chip('update 10', 'good'); // if this chip is missing at the top of the page, the phone is still running an older app.js
+chip('update 11', 'good'); // if this chip is missing at the top of the page, the phone is still running an older app.js
 if (STUB) chip('TEST MODE', 'warn');
 
 log('UA:', navigator.userAgent);
@@ -66,7 +94,7 @@ worker.onmessage = (e) => {
   if (m.type === 'host') noteHost(m.host, m.path);
   else if (m.type === 'progress') onProgress(m.data);
   else if (m.type === 'ready') {
-    modelReady = true; $('#bar').style.width = '100%';
+    modelReady = true; working(''); $('#bar').style.width = '100%';
     setStatus('Ready ✓ (loaded in ' + (m.loadMs / 1000).toFixed(1) + ' s)' + (m.stub ? ' [test mode]' : ''), 'good');
     $('#recBtn').disabled = false; log('model ready in', (m.loadMs / 1000).toFixed(1), 's'); setLoadButtons(false);
     $('#btnLoad').textContent = 'Reload model'; $('#btnLoad').classList.remove('primary');
@@ -74,13 +102,14 @@ worker.onmessage = (e) => {
   else if (m.type === 'error') {
     log('WORKER ERROR (' + m.where + '):', m.message);
     if (m.where === 'load') {
+      working('');
       const notSaved = /not found locally|allowRemoteModels|local_files_only|Failed to fetch|404/i.test(m.message);
       setStatus(notSaved ? 'The speech model is not saved on this phone yet. Tap "Download once…" (needs internet).' : 'Could not load the model: ' + m.message, 'bad');
       setLoadButtons(false); $('#btnLoad').textContent = 'Try loading again'; $('#btnLoad').classList.add('primary');
     } else if (m.where === 'transcribe') { segError(m.id, m.message); }
   }
 };
-worker.onerror = (e) => { log('WORKER CRASH:', e.message || e); setStatus('The speech worker crashed. Try the Tiny model, then send me a screenshot of the log.', 'bad'); setLoadButtons(false); };
+worker.onerror = (e) => { working(''); log('WORKER CRASH:', e.message || e); setStatus('The speech worker crashed. Try the Tiny model, then send me a screenshot of the log.', 'bad'); setLoadButtons(false); };
 
 function setStatus(t, cls) { const s = $('#modelStatus'); s.textContent = t; s.className = 'status ' + (cls || ''); }
 function setLoadButtons(busy) { $('#btnLoad').disabled = busy; $('#btnDownload').disabled = busy; $('#modelSel').disabled = busy; }
@@ -91,7 +120,7 @@ function onProgress(d) {
   else setStatus('Working…');
 }
 function loadModel(remote) {
-  modelReady = false; files.clear(); $('#bar').style.width = '3%'; setLoadButtons(true); $('#recBtn').disabled = true;
+  working('load'); modelReady = false; files.clear(); $('#bar').style.width = '3%'; setLoadButtons(true); $('#recBtn').disabled = true;
   setStatus(remote ? 'Downloading once from huggingface.co…' : 'Loading from this phone…');
   log('load model', $('#modelSel').value, 'remote allowed:', remote);
   worker.postMessage({ type: 'load', model: $('#modelSel').value, remote, stub: STUB });
@@ -100,10 +129,25 @@ $('#btnLoad').onclick = () => loadModel(false);
 $('#btnDownload').onclick = () => {
   if (confirm('Download the speech model once from huggingface.co?\n\nIt is a public file (about 40–80 MB). Nothing you say or write is sent. After this the app works offline.')) loadModel(true);
 };
+// ---- crash guard: if the phone shuts the app down (usually because it ran out of memory), the next start must not walk into the same wall ----
+const TINY = 'Xenova/whisper-tiny.en';
+const BOOTS = (() => { const now = Date.now(); let a = []; try { a = JSON.parse(lsGet('vm.boots', '[]')).filter((t) => now - t < 180000); } catch (e) {} a.push(now); lsSet('vm.boots', JSON.stringify(a)); return a.length; })();
+const died = (() => { try { return JSON.parse(lsGet('vm.working', 'null')); } catch (e) { return null; } })();
+function working(what) { lsSet('vm.working', what ? JSON.stringify({ what, model: $('#modelSel').value, t: Date.now() }) : ''); }
 // the saved model loads by itself when the app opens (it only ever reads from this phone; "Download once" is still your tap)
 try { const sv = localStorage.getItem('vm.model'); if (sv && [...$('#modelSel').options].some((o) => o.value === sv)) $('#modelSel').value = sv; } catch (e) {}
 $('#modelSel').onchange = () => { try { localStorage.setItem('vm.model', $('#modelSel').value); } catch (e) {} loadModel(false); };
-loadModel(false);
+let autoLoad = true;
+if (died) log('THE LAST SESSION ENDED WITHOUT FINISHING, while:', died.what, '| model:', died.model, '| starts in 3 min:', BOOTS);
+if (died && died.model && died.model !== TINY && (died.what === 'load' || BOOTS >= 2)) {
+  $('#modelSel').value = TINY; lsSet('vm.model', TINY);
+  banner('The phone shut the app down while it was using the bigger "Base" speech model. I switched back to the smaller Tiny model so the app stays up. You can try Base again later from the list in step 1.', 'warn');
+}
+if (BOOTS >= 3 && died) { // opened 3 times in 3 minutes AND the last start died in the middle of loading or working: that is a crash loop (reopening 3 times in a row after an update is normal)
+  autoLoad = false;
+  banner('The app restarted ' + BOOTS + ' times in a few minutes, so it started in safe mode. The speech model is not loaded. You can still use your saved text and cards. When you want to record, tap "Load saved model" in step 1. If it restarts again, open the log at the bottom and send me a screenshot.', 'warn');
+}
+if (autoLoad) loadModel(false); else setStatus('Safe mode: tap "Load saved model" when you want to record.', 'warn');
 
 // ---------- audio helpers ----------
 class Resampler { // simple averaging down-sampler to 16 kHz
@@ -154,7 +198,7 @@ class Segmenter { // cuts the stream at pauses so words are not chopped in half
     this.hot = isSpeech;
     this.frames.push(fr);
     if (isSpeech) { this.speech++; this.speechTotal++; this.winSpeech++; this.silence = 0; this.had = true; } else this.silence++;
-    if (!this.had && this.frames.length > 15) this.frames.shift();
+    if (!this.had && this.frames.length > 25) this.frames.shift(); // keep half a second before the first word
     const n = this.frames.length;
     // v4: cut where you really stopped talking, not at every small pause. A long pause (1.2 s) is enough after 10 s of speech;
     // only when a piece gets long do shorter pauses count. Whisper costs about the same for any length up to 30 s.
@@ -163,7 +207,7 @@ class Segmenter { // cuts the stream at pauses so words are not chopped in half
   }
   flush() {
     if (this.had && this.speech >= 12) {
-      let end = this.frames.length; if (this.silence > 20) end -= (this.silence - 20);
+      let end = this.frames.length; if (this.silence > 30) end -= (this.silence - 30);
       const out = new Float32Array(end * FR); for (let k = 0; k < end; k++) out.set(this.frames[k], k * FR);
       this.onSeg(out, this.speech * 0.02);
     }
@@ -215,7 +259,7 @@ async function startRec() {
   src.connect(node); node.connect(sink); sink.connect(ctx.destination);
   resampler = new Resampler(ctx.sampleRate, 16000);
   segmenter = new Segmenter(submit);
-  captured = 0; tStart = performance.now(); recording = true;
+  captured = 0; tStart = performance.now(); recording = true; working('work');
   node.port.onmessage = (e) => { captured += e.data.length; segmenter.push(resampler.push(e.data)); };
   const tr = stream.getAudioTracks()[0];
   tr.onended = () => log('MIC TRACK ENDED at', ((performance.now() - tStart) / 1000).toFixed(0), 's'); tr.onmute = () => log('mic muted by iOS'); tr.onunmute = () => log('mic unmuted');
@@ -260,18 +304,16 @@ function onResult(m) {
   if (text && (segSpeech.get(m.id) || 0) < 2 && JUNK.test(text)) { log('piece', m.id, 'dropped (a short sound that was not speech):', JSON.stringify(text)); text = ''; }
   const el = segEls.get(m.id);
   if (el) { el.classList.remove('pending'); el.firstChild.textContent = text || '(no speech recognised)'; el.querySelector('small').textContent = secs.toFixed(1) + ' s of audio took ' + (m.ms / 1000).toFixed(1) + ' s to transcribe'; }
-  if (text) transcript.push(text);
+  if (text) { transcript.push(text); saveSessSoon(); }
   log('piece', m.id, 'done:', (m.ms / 1000).toFixed(1), 's for', secs.toFixed(1), 's audio →', JSON.stringify(text.slice(0, 80)));
   refreshStats(); if (!recording && inflight === 0) finishUp();
 }
 function segError(id, msg) { inflight = Math.max(0, inflight - 1); const el = segEls.get(id); if (el) { el.classList.remove('pending'); el.firstChild.textContent = 'This piece failed: ' + msg; } refreshStats(); if (!recording && inflight === 0) finishUp(); }
-function finishUp() { $('#btnCopyT').disabled = !transcript.length; $('#btnToBrain').disabled = !transcript.length; log('ALL DONE. Overall speed', audioSecsDone ? (computeMsDone / 1000 / audioSecsDone).toFixed(2) + '× real time' : 'n/a'); }
+function finishUp() { working(''); saveSessSoon(); $('#btnCopyT').disabled = !transcript.length; $('#btnToBrain').disabled = !transcript.length; log('ALL DONE. Overall speed', audioSecsDone ? (computeMsDone / 1000 / audioSecsDone).toFixed(2) + '× real time' : 'n/a'); }
 $('#btnCopyT').onclick = async () => { try { await navigator.clipboard.writeText(joinPieces(transcript)); log('transcript copied'); } catch (e) { log('copy failed', e.message); } };
 $('#btnToBrain').onclick = () => { $('#brainText').value = joinPieces(transcript); $('#cBrain').scrollIntoView({ behavior: 'smooth' }); runBrain(); };
 
 // ---------- my settings (saved only on this phone) ----------
-const lsGet = (k, d) => { try { const v = localStorage.getItem(k); return v === null ? d : v; } catch (e) { return d; } };
-const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
 const DEFAULT_WORDS = 'Path of Exile = path of exhale, pass of exile\nDota = dota 2, dotah\nNana = nanna';
 function applyBedtime() { const [h, m] = ($('#bedtime').value || '23:00').split(':').map(Number); setBedtime(h, m); }
 $('#bedtime').value = lsGet('vm.bedtime', '23:00'); applyBedtime();
@@ -334,7 +376,35 @@ function buildCard(c) {
   del.addEventListener('click', () => { c.removed = true; d.remove(); log('removed card:', c.title); refreshAll(); });
   return d;
 }
+// ---- your work survives a restart (text only, kept on this phone) ----
+const CARD_KEYS = ['title', 'notifText', 'category', 'kind', 'context', 'source', 'precision', 'confidence', 'reasons', 'needsTime', 'needsConfirm', 'edited', 'added', 'timeSet'];
+let sessT = null; const saveSessSoon = () => { clearTimeout(sessT); sessT = setTimeout(saveSess, 300); };
+function saveSess() {
+  try {
+    const o = { t: Date.now(), transcript: transcript.slice(), brain: $('#brainText').value, chat: chatBits, cards: cards.filter((c) => !c.removed).map((c) => { const x = {}; for (const k of CARD_KEYS) x[k] = c[k]; x.when = c.when ? c.when.getTime() : null; x.alarmAt = c.alarmAt ? c.alarmAt.getTime() : null; return x; }) };
+    lsSet('vm.sess', JSON.stringify(o));
+  } catch (e) {}
+}
+function restoreSess() {
+  let o = null; try { o = JSON.parse(lsGet('vm.sess', 'null')); } catch (e) {}
+  if (!o || Date.now() - o.t > 6 * 3600000 || !((o.cards || []).length || (o.transcript || []).length || String(o.brain || '').trim())) return false;
+  transcript.push(...(o.transcript || [])); $('#brainText').value = o.brain || ''; chatBits = o.chat || [];
+  cards = (o.cards || []).map((x) => ({ ...x, when: x.when ? new Date(x.when) : null, alarmAt: x.alarmAt ? new Date(x.alarmAt) : null, removed: false }));
+  $('#btnCopyT').disabled = !transcript.length; $('#btnToBrain').disabled = !transcript.length;
+  renderCards();
+  const mins = Math.max(1, Math.round((Date.now() - o.t) / 60000));
+  const p = document.createElement('p'); p.className = 'note'; p.id = 'restoredNote';
+  p.textContent = 'Your last work is back (saved ' + (mins < 90 ? mins + ' min' : Math.round(mins / 60) + ' h') + ' ago). ';
+  const b = document.createElement('button'); b.id = 'btnClearSess'; b.textContent = 'Clear it'; b.style.cssText = 'padding:4px 10px;font-size:13px';
+  b.onclick = () => { transcript.length = 0; $('#brainText').value = ''; cards = []; chatBits = []; lsSet('vm.sess', ''); renderCards(); p.remove(); $('#btnCopyT').disabled = true; $('#btnToBrain').disabled = true; };
+  p.appendChild(b); $('#brainOut').parentNode.insertBefore(p, $('#brainOut'));
+  log('restored the last session:', transcript.length, 'pieces,', cards.length, 'cards');
+  return true;
+}
+$('#brainText').addEventListener('input', saveSessSoon);
+
 function refreshAll() {
+  saveSessSoon();
   const sent = loadSent(); const now = Date.now();
   for (const c of cards) {
     if (c.removed || !c.tagsEl) continue;
@@ -382,5 +452,5 @@ $('#btnICS').onclick = () => {
 };
 
 $('#btnCopyLog').onclick = async () => { try { await navigator.clipboard.writeText(logEl.textContent); log('log copied'); } catch (e) { log('copy failed:', e.message); } };
-runBrain(true);
+if (!restoreSess()) runBrain(true);
 window.__vm = { extract, get ready() { return modelReady; }, get transcript() { return transcript; }, get inflight() { return inflight; }, get items() { return visible(); } };

@@ -45,7 +45,8 @@ async function load(m) {
 
 async function transcribe(m) {
   const t0 = performance.now();
-  const out = await asr(m.audio, { return_timestamps: false, chunk_length_s: 30 });
+  const secs = m.audio.length / 16000;
+  const out = await asr(m.audio, { return_timestamps: false, chunk_length_s: 30, max_new_tokens: Math.min(400, Math.ceil(secs * 6.5) + 24) }); // a runaway repeat can never run on and on
   const o = Array.isArray(out) ? out[0] : out;
   postMessage({ type: 'result', id: m.id, text: String((o && o.text) || '').trim(), ms: performance.now() - t0 });
 }
