@@ -51,6 +51,11 @@ export function parseWhen(text, now = new Date()) {
 
   // 2. day words
   let day = null; let dayConf = 'high'; let dayKind = null;
+  let vague0 = false;
+  if (relMs === null && (m = t.match(new RegExp('\\b' + DAYW + '\\s+or\\s+' + DAYW + '\\b')))) {
+    take(m); vague0 = true; reasons.push('two days named ("' + m[0] + '"): which one?');
+    t = t.slice(0, m.index) + ' '.repeat(m[0].length) + t.slice(m.index + m[0].length);
+  }
   if (relMs === null) {
     if ((m = t.match(/\bday after tomorrow\b/))) { take(m); day = addDays(startOfDay(now), 2); dayKind = 'day'; }
     else if ((m = t.match(/\btomorrow\b/))) { take(m); day = addDays(startOfDay(now), 1); dayKind = 'day'; }
@@ -117,11 +122,12 @@ export function parseWhen(text, now = new Date()) {
       [/\bafter work\b/, 'after work', 17, 30],
       [/\bbefore work\b/, 'before work', 7, 0],
       [/\bend of (?:the )?day\b|\beod\b/, 'end of day', 16, 30],
+      [/\bbefore (?:going to )?(?:bed|sleep)\b|\bbed ?time\b/, 'bedtime', 21, 30],
     ];
     for (const [re, name, h, mi] of P) { const mm = t.match(re); if (mm) { take(mm); part = { name, h, m: mi }; break; } }
   }
   // "tonight" / "later today" also imply a day; part-of-day words that name an evening imply pm
-  let vague = unitMissing;
+  let vague = unitMissing || vague0;
   if (relMs === null && !clock && !part && !day && !vague) {
     if ((m = t.match(/\blater\b|\bsoon\b|\bin a bit\b|\bshortly\b/))) { take(m); vague = true; reasons.push('vague: "' + m[0] + '" has no real time'); }
   }
@@ -169,6 +175,11 @@ export function parseWhen(text, now = new Date()) {
   }
   if (day) {
     when = at(day, 9, 0); precision = 'day'; confidence = 'confirm'; reasons.push('no time said: suggested 9:00 am');
+    if (when.getTime() - now.getTime() < 30 * 60000 && day.getTime() === startOfDay(now).getTime()) { // today, and 9:00 am is gone: suggest the next full hour instead
+      let h = now.getHours() + 1; if (at(day, h, 0).getTime() - now.getTime() < 30 * 60000) h++;
+      if (h >= 23) { return { found: true, spans, when: null, precision: 'vague', confidence: 'confirm', alarmAt: null, reasons: ['today, but no time said and it is late'] }; }
+      when = at(day, h, 0); reasons.length = 0; reasons.push('no time said: suggested ' + fmtClock(when) + ' (the next full hour)');
+    }
     return finish(when, precision, confidence, 0);
   }
   // vague
@@ -253,7 +264,8 @@ function cleanTitle(clause, spans) {
   s = s.replace(/\b(?:early |late )?(?:in the|this) (?:morning|afternoon|evening)\b/gi, ' ');
   s = s.replace(/\bbecause\b.*$/i, '').replace(/\b(?:since|so that|cos|'cause)\b.*$/i, '');
   s = s.replace(FILLER_START, '');
-  for (const re of CUE_STRIP) s = s.replace(re, '');
+  for (let pass = 0; pass < 3; pass++) for (const re of CUE_STRIP) s = s.replace(re, '');
+  s = s.replace(/\b(?:from now|right now|from here)\b/gi, ' ');
   s = s.replace(FILLER_START, '').replace(/\s+/g, ' ').replace(/^[\s,.;:-]+|[\s,.;:!?-]+$/g, '').replace(/\b(?:at|around|about|by|on|in|for|to)$/i, '').trim();
   s = s.replace(/^to\s+/i, '');
   if (!s) return '';
