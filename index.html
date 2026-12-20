@@ -2,168 +2,327 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="vm-version" content="11">
+<meta name="vm-version" content="13">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Voice Memory">
 <meta name="theme-color" content="#0b0d14">
+<meta name="color-scheme" content="dark">
 <link rel="icon" href="icon-192.png" type="image/png">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
-<title>Voice Memory · Step 0</title>
+<title>Voice Memory</title>
 <style>
-:root{--bg:#0b0d14;--card:#141826;--card2:#1b2133;--line:#262d44;--text:#e9ecf5;--muted:#8b93ad;--accent:#5e6aff;--good:#37d39a;--warn:#ffb54a;--bad:#ff6b6b}
-*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-html,body{margin:0;background:var(--bg);color:var(--text);font:16px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif}
-body{padding:max(18px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) max(40px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));max-width:640px;margin:0 auto}
-h1{font-size:28px;letter-spacing:-.02em;margin:6px 0 2px}
-.sub{color:var(--muted);margin:0 0 14px;font-size:14px}
-.chips{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0 16px}
-.chip{font-size:12px;padding:4px 10px;border-radius:999px;background:var(--card2);border:1px solid var(--line);color:var(--muted)}
-.chip.good{color:var(--good)} .chip.warn{color:var(--warn)}
-.card{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:16px;margin:0 0 14px}
-.card h2{font-size:13px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin:0 0 10px;font-weight:600}
-.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
-button,.btn,select,textarea{font:inherit;color:var(--text)}
-button,.btn{background:var(--card2);border:1px solid var(--line);border-radius:14px;padding:12px 14px;min-height:46px;cursor:pointer;text-decoration:none;display:inline-flex;align-items:center;justify-content:center}
-button.primary,.btn.primary{background:var(--accent);border-color:var(--accent);font-weight:600}
-button:disabled{opacity:.4}
-select,textarea{background:var(--card2);border:1px solid var(--line);border-radius:14px;padding:11px 12px;width:100%}
-textarea{min-height:110px;resize:vertical;line-height:1.4}
-.note{color:var(--muted);font-size:13px;margin:8px 0 0}
-.said{background:var(--card2);border:1px solid var(--line);border-radius:16px;padding:14px 16px;margin:12px 0 4px;font-size:17px;line-height:1.5;min-height:56px;white-space:pre-wrap}
-.said.empty{color:var(--muted);font-size:15px}
-.said .live{color:var(--accent)}
-.bar{height:8px;border-radius:99px;background:var(--card2);overflow:hidden;margin:12px 0 6px}
-.bar>i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--accent),#8b7bff);transition:width .2s}
-.status{font-size:14px;margin:6px 0 0}
-.good{color:var(--good)} .warn{color:var(--warn)} .bad{color:var(--bad)}
-.recwrap{display:flex;flex-direction:column;align-items:center;padding:6px 0 4px}
-#recBtn{width:104px;height:104px;border-radius:50%;padding:0;border:0;background:radial-gradient(circle at 35% 30%,#8a94ff,var(--accent) 60%,#3a44d8);box-shadow:0 10px 30px rgba(94,106,255,.45);font-size:15px;font-weight:700;position:relative}
-#recBtn.on{background:radial-gradient(circle at 35% 30%,#ff9a9a,#ff5252 60%,#c92a2a);box-shadow:0 10px 30px rgba(255,82,82,.45);animation:pulse 1.4s infinite}
-@keyframes pulse{0%{box-shadow:0 0 0 0 rgba(255,82,82,.55)}70%{box-shadow:0 0 0 26px rgba(255,82,82,0)}100%{box-shadow:0 0 0 0 rgba(255,82,82,0)}}
-#timer{font-variant-numeric:tabular-nums;font-size:22px;margin:12px 0 2px}
-.meter{width:100%;height:10px;border-radius:99px;background:var(--card2);overflow:hidden;margin:6px 0}
-.meter>i{display:block;height:100%;width:0;background:#5b6475;transition:width .08s}
-.meter>i.hot{background:var(--good)}
-.stats{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:10px 0}
-.stat{background:var(--card2);border:1px solid var(--line);border-radius:14px;padding:10px 12px}
-.stat b{display:block;font-size:18px;font-variant-numeric:tabular-nums}
-.stat span{font-size:12px;color:var(--muted)}
-.seg{border-left:3px solid var(--accent);background:var(--card2);border-radius:10px;padding:8px 12px;margin:8px 0;font-size:15px}
-.seg small{display:block;color:var(--muted);font-size:12px;margin-top:3px}
-.seg.pending{opacity:.6;border-left-color:var(--warn)}
-.item{background:var(--card2);border:1px solid var(--line);border-radius:14px;padding:12px;margin:10px 0}
-.item h3{margin:0 0 4px;font-size:17px}
-input[type=time],input[type=datetime-local]{font:inherit;font-size:18px;color:var(--text);background:var(--card2);border:1px solid var(--line);border-radius:12px;padding:8px 12px;color-scheme:dark}
-.ed-title{display:block;min-height:0;width:100%;box-sizing:border-box;resize:none;overflow:hidden;font:inherit;font-size:17px;font-weight:600;line-height:1.3;color:var(--text);background:var(--card);border:1px solid var(--line);border-radius:10px;padding:9px 11px;margin:0 0 8px}
-.ed-row{display:flex;flex-direction:column;align-items:stretch;gap:4px;margin:0 0 8px}
-.ed-row label{font-size:13px;color:var(--muted)}
-.ed-time{min-width:0;width:100%;box-sizing:border-box;font-size:17px}
-.ed-foot{display:flex;align-items:flex-start;gap:8px}
-.ed-tags{flex:1;min-width:0}
-.ed-del{flex:none;color:var(--bad);padding:6px 12px;font-size:14px}
-.ed-why:empty{display:none}
-.tag{display:inline-block;font-size:11px;padding:2px 8px;border-radius:99px;border:1px solid var(--line);color:var(--muted);margin:0 6px 4px 0}
-.tag.t-confirm{color:var(--warn);border-color:rgba(255,181,74,.4)}
-.tag.t-ok{color:var(--good);border-color:rgba(55,211,154,.4)}
-.item p{margin:4px 0 0;font-size:13px;color:var(--muted)}
-details summary{cursor:pointer;color:var(--muted);font-size:14px;padding:6px 0}
-pre#log{background:#080a10;border:1px solid var(--line);border-radius:12px;padding:10px;font:11.5px/1.45 ui-monospace,Menlo,monospace;color:#b8c0dc;max-height:260px;overflow:auto;white-space:pre-wrap;word-break:break-word}
-.hosts li{margin:3px 0;font-size:14px}
-code{background:var(--card2);padding:1px 6px;border-radius:6px;font-size:12.5px}
+:root{--bg:#0b0d14;--card:#141826;--card2:#1b2133;--line:#262d44;--text:#eef0f8;--muted:#9aa3bf;--accent:#5e6aff;--accent2:#8b7bff;--good:#37d39a;--warn:#ffb54a;--bad:#ff6b6b;--rec:#ff4d5e;--sb:env(safe-area-inset-bottom,0px);--st:env(safe-area-inset-top,0px);--lvl:0}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{margin:0;background:var(--bg);color:var(--text);font:17px/1.4 -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;-webkit-text-size-adjust:100%;-webkit-tap-highlight-color:transparent}
+body{overscroll-behavior-y:none}
+button,input,select,textarea{font:inherit;color:inherit}
+button{background:var(--card2);border:1px solid var(--line);border-radius:14px;padding:12px 16px;min-height:48px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:8px;touch-action:manipulation}
+button:active{transform:scale(.98);filter:brightness(1.15)}
+button:disabled{opacity:.45;cursor:default;transform:none;filter:none}
+button.primary{background:var(--accent);border-color:var(--accent);font-weight:600}
+button.ghost{background:transparent;border-color:transparent;color:var(--accent2);padding:10px 8px;min-height:44px}
+button.danger{color:var(--bad)}
+:focus-visible{outline:2px solid var(--accent2);outline-offset:2px}
+select,textarea,input[type=text],input[type=time],input[type=datetime-local]{background:var(--card2);border:1px solid var(--line);border-radius:14px;padding:12px 14px;width:100%;font-size:17px;color-scheme:dark}
+textarea{resize:none;line-height:1.45;display:block}
+.muted{color:var(--muted)} .small{font-size:14px} .tiny{font-size:13px}
+
+#app{min-height:100dvh;display:flex;flex-direction:column;padding:calc(var(--st) + 8px) 16px calc(var(--sb) + 14px);max-width:560px;margin:0 auto}
+.top{display:flex;align-items:center;justify-content:space-between;min-height:48px}
+.brand{font-weight:700;font-size:20px;letter-spacing:-.01em}
+.icon{width:48px;height:48px;padding:0;border-radius:50%;background:transparent;border-color:transparent;color:var(--muted)}
+.icon svg{width:26px;height:26px}
+#notices{display:flex;flex-direction:column;gap:8px}
+.notice{border-radius:14px;padding:12px 14px;font-size:15px;line-height:1.4;background:var(--card2);border:1px solid var(--line);display:flex;gap:10px;align-items:flex-start}
+.notice.warn{border-color:#6b5320;background:#2a2112;color:#ffd9a0}
+.notice.bad{border-color:#6b2b2b;background:#2a1414;color:#ffb3b3}
+.notice.good{border-color:#1f5a45;background:#10241d;color:#a4ecd0}
+.notice span{flex:1}
+.notice button{min-height:36px;padding:6px 12px;font-size:14px}
+
+.view{display:none;flex:1;flex-direction:column;animation:in .25s ease}
+#app[data-view=capture] #vCapture,#app[data-view=review] #vReview,#app[data-view=sent] #vSent{display:flex}
+@keyframes in{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+h1.view-title{font-size:28px;line-height:1.15;margin:8px 0 12px;letter-spacing:-.02em;outline:none}
+
+/* ---- capture ---- */
+.stage{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;min-height:300px;text-align:center}
+.micpill{display:inline-flex;align-items:center;gap:8px;font-size:15px;font-weight:600;color:var(--rec);background:#2a1418;border:1px solid #5b2430;border-radius:999px;padding:6px 14px;min-height:34px}
+.micpill i{width:10px;height:10px;border-radius:50%;background:var(--rec);animation:blink 1s infinite}
+.micpill.paused{color:var(--warn);background:#2a2112;border-color:#6b5320}.micpill.paused i{background:var(--warn);animation:none}
+@keyframes blink{50%{opacity:.25}}
+.ctrls{display:flex;align-items:center;justify-content:center;gap:28px;margin:18px 0 22px}
+#recBtn{width:136px;height:136px;border-radius:50%;padding:0;border:0;color:#fff;background:radial-gradient(circle at 35% 30%,var(--accent2),var(--accent) 62%,#3a44d8);box-shadow:0 12px 34px rgba(94,106,255,.45);position:relative;transition:background .2s}
+#recBtn svg{width:52px;height:52px}
+#recBtn .stop{display:none;width:44px;height:44px;border-radius:12px;background:#fff}
+#recBtn::before{content:"";position:absolute;inset:-10px;border-radius:50%;border:2px solid transparent;pointer-events:none}
+#app[data-phase=recording] #recBtn,#app[data-phase=paused] #recBtn{background:radial-gradient(circle at 35% 30%,#ff8a94,var(--rec) 62%,#d12a3d);box-shadow:0 12px 34px rgba(255,77,94,.45)}
+#app[data-phase=recording] #recBtn svg,#app[data-phase=paused] #recBtn svg{display:none}
+#app[data-phase=recording] #recBtn .stop,#app[data-phase=paused] #recBtn .stop{display:block}
+#app[data-phase=recording] #recBtn::before{border-color:rgba(255,77,94,calc(.25 + var(--lvl) * .6));inset:calc(-6px - var(--lvl) * 12px)}
+#app[data-phase=processing] #recBtn{opacity:.35}
+#pauseBtn{width:64px;height:64px;border-radius:50%;padding:0}
+#pauseBtn svg{width:26px;height:26px}
+#pauseBtn .play{display:none}
+#app[data-phase=paused] #pauseBtn .play{display:block}#app[data-phase=paused] #pauseBtn .pause{display:none}
+.ctrls .spacer{width:64px}
+#timer{font-size:46px;font-weight:300;font-variant-numeric:tabular-nums;letter-spacing:.02em;line-height:1}
+#statusLine{font-size:16px;color:var(--muted);min-height:24px}
+.progress{width:min(260px,70%);height:6px;border-radius:99px;background:var(--card2);overflow:hidden}
+.progress>i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--accent),var(--accent2));transition:width .25s}
+.progress.busy>i{width:40%;animation:slide 1.1s infinite ease-in-out}
+@keyframes slide{0%{margin-left:-40%}100%{margin-left:100%}}
+.live{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:14px 16px;margin:6px 0 4px;max-height:34dvh;overflow:auto;font-size:18px;line-height:1.5;white-space:pre-wrap}
+.live .tail{color:var(--accent2)}
+.errcard{background:var(--card);border:1px solid #6b2b2b;border-radius:18px;padding:14px 16px;margin:8px 0;font-size:15px}
+.errcard b{display:block;margin-bottom:4px;color:#ffb3b3;font-size:16px}
+.linkrow{display:flex;justify-content:center;padding:6px 0}
+
+/* ---- review ---- */
+.rv-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.rv-head h1{margin:8px 0}
+.scroll{flex:1;padding-bottom:12px}
+.lbl{font-size:13px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);font-weight:600;margin:16px 2px 8px;display:flex;align-items:center;justify-content:space-between}
+#say{min-height:96px;max-height:32dvh;overflow:auto}
+.pillbtn{margin-top:8px;min-height:40px;padding:8px 14px;font-size:15px}
+.rcard{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:12px;margin:0 0 10px}
+.rcard.flash{animation:flash 1.2s ease}
+@keyframes flash{0%,60%{border-color:var(--warn);box-shadow:0 0 0 3px rgba(255,181,74,.25)}100%{border-color:var(--line);box-shadow:none}}
+.rcard .ed-title{background:transparent;border:0;padding:4px 4px 8px;font-size:19px;font-weight:600;min-height:0;height:auto}
+.rcard .whenrow{display:flex;align-items:center;gap:8px}
+.rcard .whenrow label{font-size:14px;color:var(--muted);flex:none}
+.rcard .ed-time{padding:10px 12px;min-width:0;flex:1}
+.rcard .notime{min-height:44px;padding:8px 12px;font-size:15px;flex:none}
+.rcard .hint{margin:8px 2px 0;font-size:14px;line-height:1.35}
+.hint.check,.hint.none,.hint.title,.hint.past{color:var(--warn)}.hint.ok{color:var(--muted)}.hint.past{color:var(--bad)}.hint.sent{color:var(--good)}
+.rcard .foot{display:flex;align-items:center;justify-content:space-between;margin-top:6px;gap:8px}
+.rcard .foot{justify-content:flex-end}.rcard .foot button{min-height:40px;padding:6px 12px;font-size:15px}.rcard .foot .okb{margin-right:auto}
+.quick{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}.quick button{min-height:38px;padding:6px 12px;font-size:14px;border-radius:99px}
+.empty{color:var(--muted);text-align:center;padding:22px 8px;border:1px dashed var(--line);border-radius:18px;margin-bottom:10px}
+details.acc{background:var(--card);border:1px solid var(--line);border-radius:18px;margin:10px 0;overflow:hidden}
+details.acc>summary{list-style:none;cursor:pointer;padding:15px 16px;display:flex;align-items:center;justify-content:space-between;font-weight:600;min-height:52px}
+details.acc>summary::-webkit-details-marker{display:none}
+details.acc>summary::after{content:"";width:9px;height:9px;border-right:2px solid var(--muted);border-bottom:2px solid var(--muted);transform:rotate(45deg);margin:-4px 4px 0 8px;transition:transform .2s;flex:none}
+details.acc[open]>summary::after{transform:rotate(-135deg);margin-top:4px}
+details.acc .body{padding:0 16px 16px}
+details.acc .body p{margin:8px 0}
+details.acc .sub{font-weight:400;color:var(--muted);font-size:14px;margin-left:8px}
+.bit{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 0;border-top:1px solid var(--line)}
+.bit:first-child{border-top:0}.bit span{flex:1;font-size:15px}.bit button{min-height:36px;padding:4px 12px;font-size:14px;flex:none}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px;white-space:pre-wrap;word-break:break-word;background:var(--card2);border-radius:12px;padding:10px 12px}
+.bar{position:sticky;bottom:0;margin:0 -16px;padding:12px 16px calc(var(--sb) + 4px);background:linear-gradient(to bottom,rgba(11,13,20,0),var(--bg) 22%);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
+.bar .note{text-align:center;font-size:14px;color:var(--muted);margin:0 0 8px;min-height:20px}
+.bar .note.warn{color:var(--warn)}
+.bar button.primary{width:100%;min-height:56px;font-size:18px;border-radius:16px}
+body.editing .bar{display:none}
+#btnDoneSay{min-height:34px;padding:2px 10px;font-size:16px;text-transform:none;letter-spacing:0;font-weight:600}
+
+/* ---- sent ---- */
+.sentwrap{flex:1;display:flex;flex-direction:column;justify-content:center;gap:12px;text-align:center;padding:12px 0}
+.sentwrap .big{width:84px;height:84px;border-radius:50%;margin:0 auto;display:flex;align-items:center;justify-content:center;background:#16213f;border:1px solid var(--line)}
+.sentwrap .big svg{width:40px;height:40px;color:var(--accent2)}
+.sentwrap .list{text-align:left;background:var(--card);border:1px solid var(--line);border-radius:18px;padding:6px 16px;margin:6px 0}
+.sentwrap .list div{padding:9px 0;border-top:1px solid var(--line);font-size:16px;display:flex;justify-content:space-between;gap:10px}
+.sentwrap .list div:first-child{border-top:0}.sentwrap .list em{font-style:normal;color:var(--muted);flex:none;font-size:14px}
+.stack{display:flex;flex-direction:column;gap:10px}.stack button{width:100%}
+.stack button.primary{min-height:56px;font-size:18px;border-radius:16px}
+
+/* ---- settings / setup / dialog ---- */
+.sheetfull{position:fixed;inset:0;background:var(--bg);z-index:30;overflow-y:auto;padding:calc(var(--st) + 8px) 16px calc(var(--sb) + 28px);animation:in .2s ease}
+#setup{z-index:30}#settings{z-index:35}
+.sheetfull .inner{max-width:560px;margin:0 auto}
+.sheetfull .hd{display:flex;align-items:center;justify-content:space-between;min-height:48px;position:sticky;top:0;background:var(--bg);z-index:1}
+.sheetfull h2{margin:0;font-size:22px}
+.field{margin:12px 0}.field label{display:block;font-size:14px;color:var(--muted);margin-bottom:6px}
+.row2{display:flex;gap:10px;flex-wrap:wrap}.row2>*{flex:1}
+.switch{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:10px 0}
+.switch input{width:52px;height:32px;appearance:none;-webkit-appearance:none;border-radius:99px;background:var(--card2);border:1px solid var(--line);position:relative;flex:none;transition:background .2s}
+.switch input::after{content:"";position:absolute;top:3px;left:3px;width:24px;height:24px;border-radius:50%;background:#fff;transition:transform .2s}
+.switch input:checked{background:var(--accent);border-color:var(--accent)}.switch input:checked::after{transform:translateX(20px)}
+ol.steps{padding-left:20px;margin:8px 0}ol.steps li{margin:7px 0}
+ol.steps ul{padding-left:18px;margin:4px 0}
+code{background:var(--card2);border-radius:6px;padding:1px 6px;font-size:.92em}
+pre#log,pre#prevLog{white-space:pre-wrap;font-size:11px;max-height:240px;overflow:auto;background:var(--card2);border-radius:12px;padding:10px;margin:8px 0}
+.step{display:flex;gap:14px;align-items:flex-start;padding:14px 0;border-top:1px solid var(--line)}
+.step:first-of-type{border-top:0}
+.step .dot{width:30px;height:30px;border-radius:50%;border:2px solid var(--line);flex:none;display:flex;align-items:center;justify-content:center;font-size:16px;color:#08110d;margin-top:2px}
+.step.done .dot{background:var(--good);border-color:var(--good)}
+.step .txt{flex:1}.step .txt b{display:block;font-size:17px}.step .txt p{margin:3px 0 8px;font-size:15px;color:var(--muted)}
+#dlg{position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:50;display:flex;align-items:flex-end;justify-content:center;padding:16px calc(var(--sb) + 12px)}
+#dlg .box{background:var(--card);border:1px solid var(--line);border-radius:22px;padding:20px;width:100%;max-width:520px;animation:in .2s ease}
+#dlg h3{margin:0 0 6px;font-size:20px}#dlg p{margin:0 0 16px;color:var(--muted)}
+#toast{position:fixed;left:50%;bottom:calc(var(--sb) + 96px);transform:translateX(-50%);background:#e9ecf5;color:#0b0d14;padding:10px 16px;border-radius:999px;font-size:15px;font-weight:600;z-index:60;max-width:90vw;text-align:center;animation:in .2s ease}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
 </head>
 <body>
-<h1>Voice Memory</h1>
-<p class="sub">Step 0 · phone test. Nothing here is the finished app.</p>
-<div class="chips" id="chips"></div>
-
-<section class="card" id="cModel">
-  <h2>1 · Speech model</h2>
-  <select id="modelSel" aria-label="Speech model size">
-    <option value="Xenova/whisper-tiny.en">Tiny (about 40 MB): fastest</option>
-    <option value="Xenova/whisper-base.en">Base (about 80 MB): more accurate, slower</option>
-  </select>
-  <div class="row" style="margin-top:10px">
-    <button id="btnLoad" class="primary">Load saved model</button>
-    <button id="btnDownload">Download once…</button>
+<div id="app" data-view="capture" data-phase="home">
+  <div class="top">
+    <div class="brand">Voice Memory</div>
+    <button class="icon" id="btnSettings" aria-label="Settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3h0a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5h0a1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8v0a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
   </div>
-  <div class="bar"><i id="bar"></i></div>
-  <div class="status" id="modelStatus">Not loaded yet.</div>
-  <p class="note">"Download once" is the only time this app contacts another website: it fetches the public speech-model file from huggingface.co. Nothing you say or write is ever sent. After that it is saved on this phone.</p>
-</section>
+  <div id="notices" aria-live="polite"></div>
 
-<section class="card" id="cRec">
-  <h2>2 · Record and transcribe</h2>
-  <div class="recwrap">
-    <button id="recBtn" disabled aria-label="Start or stop recording">Record</button>
-    <div id="timer">0:00</div>
-    <div class="meter"><i id="meter"></i></div>
+  <!-- 1 · RECORD (and transcribe) -->
+  <section class="view" id="vCapture" aria-label="Record">
+    <div class="stage">
+      <div class="micpill" id="micPill" hidden><i></i><span id="micPillText">Microphone on</span></div>
+      <div class="ctrls">
+        <button id="pauseBtn" hidden aria-label="Pause"><svg class="pause" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="5" width="4" height="14" rx="1.5"/><rect x="14" y="5" width="4" height="14" rx="1.5"/></svg><svg class="play" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13a1 1 0 0 0 1.5.9l10.5-6.5a1 1 0 0 0 0-1.8L9.5 4.6A1 1 0 0 0 8 5.5z"/></svg></button>
+        <button id="recBtn" disabled aria-label="Start recording"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2.5" width="6" height="12" rx="3"/><path d="M5 11.5a7 7 0 0 0 14 0M12 18.5V22"/></svg><span class="stop" aria-hidden="true"></span></button>
+        <span class="spacer" id="ctrlSpacer" hidden></span>
+      </div>
+      <div id="timer" aria-live="off">0:00</div>
+      <div id="statusLine" role="status">Getting ready…</div>
+      <div class="progress" id="loadBar"><i></i></div>
+    </div>
+    <div id="micError" class="errcard" hidden></div>
+    <div id="live" class="live" hidden aria-live="polite"></div>
+    <div class="linkrow"><button class="ghost" id="btnFixSpeech" hidden>Load speech</button><button class="ghost" id="btnType">Type instead</button></div>
+  </section>
+
+  <!-- 2 · REVIEW, EDIT, SEND -->
+  <section class="view" id="vReview" aria-label="Review">
+    <div class="rv-head"><h1 class="view-title" id="rvTitle" tabindex="-1">Review</h1><button class="ghost" id="btnAgain">Record again</button></div>
+    <div class="scroll">
+      <div class="lbl"><span>What I heard</span><button class="ghost" id="btnDoneSay" hidden>Done</button></div>
+      <textarea id="say" rows="4" placeholder="Nothing here yet. Type or paste what you need to remember." aria-label="What I heard. Tap to fix any words."></textarea>
+      <button class="pillbtn" id="rescan" hidden>Update the reminders from this text</button>
+
+      <div class="lbl"><span>Reminders <span id="cardCount"></span></span></div>
+      <div id="brainOut"></div>
+      <button id="btnAddCard" style="width:100%">+ Add a reminder</button>
+
+      <details class="acc" id="leftOut" hidden><summary>Left out<span class="sub" id="leftCount"></span></summary><div class="body" id="leftList"></div></details>
+      <details class="acc" id="preview"><summary>Exactly what gets sent<span class="sub" id="previewCount"></span></summary><div class="body"><div class="mono" id="previewText"></div><p class="tiny muted">One line per reminder: the words, then the time. This is what Shortcuts receives.</p></div></details>
+    </div>
+    <div class="bar">
+      <p class="note" id="barNote"></p>
+      <button class="primary" id="btnSend" disabled>Send to Shortcuts</button>
+    </div>
+  </section>
+
+  <!-- 3 · SENT -->
+  <section class="view" id="vSent" aria-label="Sent">
+    <div class="sentwrap">
+      <div class="big"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4z"/></svg></div>
+      <h1 class="view-title" id="sentTitle" tabindex="-1" style="margin:0">Sent to Shortcuts</h1>
+      <p class="muted" id="sentText" style="margin:0"></p>
+      <div class="list" id="sentList"></div>
+      <div class="stack" style="margin-top:8px">
+        <button class="primary" id="btnAllThere">Yes, they are all there</button>
+        <button id="btnNotThere">No, send them again</button>
+        <button class="ghost" id="btnBackReview">Back to review</button>
+      </div>
+      <details class="acc" style="text-align:left"><summary>Reminders did not open?</summary><div class="body">
+        <p>I cannot see inside Reminders, so I ask you. If Reminders did not open by itself, your shortcut needs its last step (see Settings, "Shortcut setup").</p>
+        <p><button id="btnOpenRem">Open Reminders</button></p>
+        <p class="tiny muted" id="remLink"></p>
+      </div></details>
+    </div>
+  </section>
+</div>
+
+<!-- SETTINGS -->
+<div class="sheetfull" id="settings" hidden role="dialog" aria-modal="true" aria-label="Settings">
+  <div class="inner">
+    <div class="hd"><h2>Settings</h2><button class="ghost" id="btnCloseSettings">Done</button></div>
+
+    <details class="acc" id="accReminders"><summary>Reminders</summary><div class="body">
+      <div class="field"><label for="bedtime">Bedtime (for "before bed" reminders)</label><input type="time" id="bedtime" value="23:00"></div>
+      <label class="switch"><span>Also send reminders that have no time<br><span class="tiny muted">Needs the updated shortcut (change 2 in Shortcut setup).</span></span><input type="checkbox" id="untimed"></label>
+      <div class="field"><label for="scName">Shortcut name</label><input type="text" id="scName" value="Voice Memory Add" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false"></div>
+      <button id="btnTest" style="width:100%">Test the shortcut</button>
+      <p class="tiny muted">Creates a real test reminder for 2 minutes from now (and one with no time if that option is on). Delete them afterwards.</p>
+    </div></details>
+
+    <details class="acc" id="accShortcut"><summary>Shortcut setup</summary><div class="body">
+      <p>Voice Memory hands your reminders to an Apple Shortcut, which creates them in Reminders. You set it up once.</p>
+      <p><b>If you already have the two shortcuts, you only need these changes:</b></p>
+      <ol class="steps">
+        <li><b>Change 1, opens Reminders for you.</b>
+          <ul>
+            <li>In <b>Reminders</b>, make a list called <b>Voice Memory</b> if you do not have one.</li>
+            <li>Open the shortcut <code>Voice Memory Add One</code>. On its <b>Add New Reminder</b> action, tap the list name and pick <b>Voice Memory</b>.</li>
+            <li>Open the shortcut <code>Voice Memory Add</code>. After the last action (<i>End Repeat</i>), add <b>Open Any List</b> and pick <b>Voice Memory</b>. If your iPhone calls it <b>Open Smart List</b>, use that. If you find neither, add <b>Open App</b> and pick <b>Reminders</b>.</li>
+          </ul></li>
+        <li><b>Change 2, optional, for reminders without a time.</b> Open <code>Voice Memory Add One</code>. Wrap its "Add New Reminder" step in an <b>If</b>: <i>If</i> the <b>last item</b> of the split text <i>is</i> <code>none</code>, add the reminder with <b>no alert</b>. <i>Otherwise</i>, do what it does now. Then switch on "Also send reminders that have no time" above.</li>
+        <li>Tap <b>Test the shortcut</b> above. Reminders should open with the test reminders.</li>
+      </ol>
+      <p><b>First time? Build the two shortcuts:</b></p>
+      <ol class="steps">
+        <li>In <b>Reminders</b>, make a list called <b>Voice Memory</b> (under "On My iPhone" if you do not want iCloud).</li>
+        <li>In <b>Shortcuts</b>, tap + and name it exactly <code>Voice Memory Add One</code>. Add these actions in order:
+          <ul>
+            <li><b>Split Text</b>: Shortcut Input, separator <i>Custom</i>, type <code>|</code></li>
+            <li><b>Get Item from List</b>: <i>First Item</i> of Split Text</li>
+            <li><b>Get Item from List</b>: <i>Last Item</i> of Split Text</li>
+            <li><b>If</b> the last item <i>is</i> <code>none</code>: <b>Add New Reminder</b> with the first item, list <i>Voice Memory</i></li>
+            <li><b>Otherwise</b>: <b>Get Dates from Input</b> (the last item), then <b>Add New Reminder</b> with the first item, list <i>Voice Memory</i>; tap <i>Show More</i>, Alert: <i>At Time</i>, pick the dates</li>
+          </ul></li>
+        <li>Make a second shortcut named exactly <code>Voice Memory Add</code>:
+          <ul>
+            <li><b>Split Text</b>: Shortcut Input by <i>New Lines</i></li>
+            <li><b>Repeat with Each</b> item of Split Text: inside it, <b>Run Shortcut</b> <i>Voice Memory Add One</i> with the <i>Repeat Item</i> as input</li>
+            <li>After the repeat ends: <b>Open Any List</b> (<i>Voice Memory</i>)</li>
+          </ul></li>
+        <li>The first time it runs, tap <b>Always Allow</b> on any permission questions.</li>
+      </ol>
+      <p class="tiny muted">Written from Apple's Shortcuts documentation and the iOS 18 Reminders actions. Not yet tested on a real iPhone by me, so the Test button above is the proof.</p>
+    </div></details>
+
+    <details class="acc"><summary>Speech</summary><div class="body">
+      <div class="field"><label for="modelSel">Speech model</label>
+        <select id="modelSel"><option value="Xenova/whisper-tiny.en">Tiny: fastest (about 40 MB)</option><option value="Xenova/whisper-base.en">Base: more accurate, slower (about 80 MB)</option></select></div>
+      <div class="row2"><button id="btnLoad">Load saved model</button><button id="btnDownload">Download once…</button></div>
+      <p class="small muted" id="modelStatus" role="status">Not loaded yet.</p>
+      <div class="field"><label for="words">My words (names the app mishears). One per line: <code>Right word = how it was heard, other way</code></label><textarea id="words" rows="4" autocapitalize="off" spellcheck="false"></textarea></div>
+      <button id="btnSaveWords">Save my words</button> <span class="small muted" id="wordsNote"></span>
+    </div></details>
+
+    <details class="acc"><summary>Privacy</summary><div class="body">
+      <p>Your voice is turned into text on this phone. Audio is never saved or sent anywhere. Your text is kept on this phone only so a restart cannot lose it, and is removed after you confirm your reminders.</p>
+      <p>The only outside request this app can make is the one-time speech-model download that you tap.</p>
+      <div class="small"><b>Contacted so far:</b><ul id="hosts" style="margin:6px 0"></ul></div>
+      <button id="btnClearText" class="danger">Delete the saved text now</button>
+    </div></details>
+
+    <details class="acc" id="accHelp"><summary>Help and troubleshooting</summary><div class="body">
+      <p><b>The microphone does not work.</b> Open iPhone Settings, Privacy &amp; Security, Microphone, and switch on Voice Memory (or Safari). Then close and reopen the app.</p>
+      <p><b>It keeps restarting.</b> The phone shut it down to free memory. Use the Tiny speech model and keep other apps closed. The app keeps what you had.</p>
+      <p><b>Words are wrong.</b> Fix them in the text on the review screen, or add the word to "My words".</p>
+      <p><b>Shortcuts shows an error.</b> The shortcut name must match exactly (see Shortcut setup).</p>
+      <p><b>Recording stops when I leave the app.</b> iPhone does not let web apps record in the background or with the screen locked. Keep the app open while you talk. It pauses if you switch away.</p>
+      <details style="margin-top:10px"><summary class="small muted">Technical log</summary>
+        <pre id="log"></pre><div id="prevWrap" hidden><b class="small">Before the last restart</b><pre id="prevLog"></pre></div>
+        <div class="row2"><button id="btnCopyLog">Copy log</button><button id="btnICS" disabled>Calendar file instead</button></div>
+      </details>
+    </div></details>
+
+    <p class="tiny muted" style="text-align:center;margin-top:18px">Voice Memory · version <span id="ver"></span></p>
   </div>
-  <label class="row" style="margin:6px 0;flex-wrap:nowrap;font-size:15px"><input type="checkbox" id="wakeToggle" checked style="width:22px;height:22px;flex:none;margin:0"> <span>Keep the screen awake while recording</span></label>
-  <div id="said" class="said empty" aria-live="polite">Your words will show up here as one running paragraph.</div>
-  <div class="row" style="margin-top:8px">
-    <button id="btnCopyT" disabled>Copy transcript</button>
-    <button id="btnToBrain" disabled>Find to-dos from this</button>
+</div>
+
+<!-- FIRST-TIME SETUP -->
+<div class="sheetfull" id="setup" hidden role="dialog" aria-modal="true" aria-label="First-time setup">
+  <div class="inner">
+    <h2 style="margin:12px 0 4px">Let's get set up</h2>
+    <p class="muted" style="margin:0 0 8px">Three quick steps, once.</p>
+    <div class="step" id="stModel"><div class="dot"></div><div class="txt"><b>Speech</b><p id="stModelText">Downloads a speech file once (about 40 MB). Needs internet this one time. Nothing you say is ever sent.</p><button id="btnSetupModel" class="primary">Download</button></div></div>
+    <div class="step" id="stMic"><div class="dot"></div><div class="txt"><b>Microphone</b><p>Allow it when the phone asks.</p><button id="btnSetupMic" class="primary">Allow microphone</button></div></div>
+    <div class="step" id="stSc"><div class="dot"></div><div class="txt"><b>Reminders</b><p>Connect the Shortcut that creates your reminders. Setup steps are in Settings.</p><div class="row2"><button id="btnSetupSc" class="primary">Test it</button><button id="btnSetupScDone">Already set up</button></div><button class="ghost" id="btnSetupHow">How do I set it up?</button></div></div>
+    <button class="primary" id="btnSetupFinish" style="width:100%;margin-top:14px" disabled>Start</button>
+    <div class="linkrow"><button class="ghost" id="btnSetupSkip">Skip for now</button></div>
   </div>
-  <details style="margin-top:10px"><summary>Technical details (pieces, speed, levels)</summary>
-  <div class="stats">
-    <div class="stat"><b id="sSpeed">–</b><span>Speed (lower is faster; 1.0× = same as real time)</span></div>
-    <div class="stat"><b id="sAudio">–</b><span>Mic audio received / time passed</span></div>
-    <div class="stat"><b id="sDone">0</b><span>Pieces transcribed</span></div>
-    <div class="stat"><b id="sQueue">0</b><span>Pieces waiting</span></div>
-    <div class="stat"><b id="sHeard">–</b><span>Speech the app heard (should be close to how long you talked)</span></div>
-    <div class="stat"><b id="sLevels">–</b><span>Loudest · room noise · speech trigger (x1000)</span></div>
-  </div>
-  <div id="segs"></div>
-  </details>
-</section>
+</div>
 
-<section class="card" id="cBrain">
-  <h2>3 · Finding to-dos and times</h2>
-  <textarea id="brainText" aria-label="Text to analyse" placeholder="Record something in step 2 and tap &quot;Find to-dos from this&quot;. Or type or paste a few sentences here."></textarea>
-  <div class="row" style="margin-top:10px"><button id="btnBrain" class="primary">Find the to-dos</button></div>
-  <div id="brainOut"></div>
-  <div class="row" style="margin-top:10px"><button id="btnAddCard">+ Add a reminder myself</button></div>
-  <p class="note">Anything on a card can be changed: tap the words to retype them, tap the time to pick another one, or tap Remove. Only the reminders you leave here are sent.</p>
-</section>
-
-<section class="card" id="cRem">
-  <h2>4 · Real alarms (Apple Reminders)</h2>
-  <div class="row">
-    <button id="btnSendItems" class="primary" disabled>Send the found items</button>
-    <button id="btnForgetSent">Forget what was sent</button>
-  </div>
-  <p id="sentNote" class="note"></p>
-  <div id="remLink" class="note"></div>
-  <details><summary>Backup way: calendar file (experimental)</summary>
-    <div class="row"><button id="btnICS" disabled>Make calendar file</button></div>
-    <p class="note">Needs no shortcut. Might not open from a Home Screen app.</p>
-  </details>
-  <p class="note">This needs the "Voice Memory Add" shortcut from the setup guide. Each reminder is sent only once: if you tap the button again, the ones already sent are skipped. Tap "Forget what was sent" only if you want to send them again.</p>
-</section>
-
-<section class="card" id="cSet">
-  <h2>5 · My settings</h2>
-  <label class="note" for="bedtime" style="display:block;margin:0 0 6px">My usual bedtime. A to-do that says "before bed" gets a reminder 15 minutes earlier.</label>
-  <div class="row"><input type="time" id="bedtime" value="23:00" aria-label="My usual bedtime" style="width:auto"></div>
-  <label class="note" for="words" style="display:block;margin:14px 0 6px">My words. One per line. Write the word the way you want it spelled, and after an equals sign, the wrong ways the app often hears it. Short words only match exactly; long names also match when a letter or two is off.</label>
-  <textarea id="words" aria-label="My words" style="min-height:110px"></textarea>
-  <div class="row" style="margin-top:8px"><button id="btnSaveWords">Save my words</button><span id="wordsNote" class="note" style="margin:0"></span></div>
-</section>
-
-<section class="card" id="cPriv">
-  <h2>Privacy check</h2>
-  <p class="note" style="margin-top:0">Every website address this app has talked to since you opened it:</p>
-  <ul class="hosts" id="hosts"></ul>
-  <details><summary>Technical log (send me a screenshot if something fails)</summary>
-    <div class="row" style="margin:6px 0"><button id="btnCopyLog">Copy log</button></div>
-    <pre id="log"></pre>
-  </details>
-</section>
+<div id="dlg" hidden role="alertdialog" aria-modal="true" aria-labelledby="dlgTitle"><div class="box"><h3 id="dlgTitle"></h3><p id="dlgText"></p><div class="stack" id="dlgBtns"></div></div></div>
+<div id="toast" hidden role="status"></div>
 
 <script type="module" src="app.js"></script>
 </body>

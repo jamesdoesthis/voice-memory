@@ -1,7 +1,7 @@
 // Keeps the app's own files on the phone so it opens with no internet.
 // v4: always ask the website for fresh copies of the small files (so updates show up straight away),
 // and never download the big speech-engine files again when an older copy is already saved.
-const VERSION = 'vm-step0-v4';
+const VERSION = 'vm-step0-v5';
 const SHELL = ['./', 'index.html', 'app.js', 'rules.js', 'asr-worker.js', 'recorder-worklet.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png',
   'transformers.web.min.js', 'ort-wasm-simd-threaded.mjs', 'ort-wasm-simd-threaded.wasm'];
 const isBig = (p) => /ort-wasm|transformers\.web/.test(p);

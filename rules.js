@@ -26,7 +26,7 @@ function mer(s) { return /^p/i.test(s) ? 'pm' : /^a/i.test(s) ? 'am' : null; }
 
 // ---------- time understanding ----------
 // Returns { found, spans, when, precision, confidence, alarmAt, reasons }
-export const RULES_VERSION = 11;
+export const RULES_VERSION = 13;
 export function parseWhen(text, now = new Date()) {
   let t = text.toLowerCase();
   const spans = [];
@@ -410,12 +410,19 @@ export function extract(text, now = new Date()) {
 // ---------- hand-off to Apple Reminders ----------
 function pad(n) { return String(n).padStart(2, '0'); }
 export function isoLocal(d) { return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()); }
-// One line per reminder:  title|YYYY-MM-DD HH:mm
-export function buildShortcutPayload(items) {
-  return items.filter(i => i.alarmAt).map(i => i.notifText.replace(/\|/g, '/') + '|' + isoLocal(i.alarmAt)).join('\n');
+// One line per reminder:  title|YYYY-MM-DD HH:mm        (a reminder without a time is  title|none, only when opts.untimed is on)
+export function buildShortcutPayload(items, opts = {}) {
+  const lines = [];
+  for (const i of items) {
+    const t = String(i.notifText || i.title || '').replace(/[|\r\n]+/g, ' ').replace(/\s{2,}/g, ' ').trim();
+    if (!t) continue;
+    if (i.alarmAt) lines.push(t + '|' + isoLocal(i.alarmAt));
+    else if (opts.untimed) lines.push(t + '|none');
+  }
+  return lines.join('\n');
 }
-export function buildShortcutURL(items, name = 'Voice Memory Add') {
-  return 'shortcuts://run-shortcut?name=' + encodeURIComponent(name) + '&input=text&text=' + encodeURIComponent(buildShortcutPayload(items));
+export function buildShortcutURL(items, name = 'Voice Memory Add', opts = {}) {
+  return 'shortcuts://run-shortcut?name=' + encodeURIComponent(name || 'Voice Memory Add') + '&input=text&text=' + encodeURIComponent(buildShortcutPayload(items, opts));
 }
 function icsDate(d) { return d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) + 'T' + pad(d.getHours()) + pad(d.getMinutes()) + '00'; }
 export function buildICS(items) {

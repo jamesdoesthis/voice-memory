@@ -1,5 +1,5 @@
 {
-  "name": "Voice Memory (Step 0 test)",
+  "name": "Voice Memory",
   "short_name": "Voice Memory",
   "start_url": "./index.html",
   "scope": "./",

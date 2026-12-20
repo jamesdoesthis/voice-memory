@@ -1,29 +1,51 @@
-// Voice Memory · Step 0 test page.
-// Everything runs on this phone. The only possible outside request is the one-time model download (you tap for it).
+// Voice Memory. Everything runs on this phone.
+// The only possible outside request is the one-time speech-model download that you tap for.
 import * as R from './rules.js';   // read as a bundle so that an old rules.js shows a clear message instead of a blank page
-const { extract, buildShortcutURL, buildICS, fmtWhen, isoLocal, setBedtime, fixWords, parseWordList } = R;
+const { extract, buildShortcutPayload, buildShortcutURL, buildICS, fmtWhen, isoLocal, setBedtime, fixWords, parseWordList } = R;
 const joinPieces = R.joinPieces || ((p) => p.join(' '));
-const APP_VERSION = 11;
+const APP_VERSION = 13;
 
-const $ = (s) => document.querySelector(s);
+const $ = (s, r = document) => r.querySelector(s);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 const qs = new URLSearchParams(location.search);
 const STUB = qs.get('stub') === '1'; // test mode used while developing: no real speech model
+const STUB_SAY = (qs.get('say') || '').split('||').map((x) => x.trim()).filter(Boolean); // test mode only: what each fake piece "says"
+const app = $('#app');
 
 const lsGet = (k, d) => { try { const v = localStorage.getItem(k); return v === null ? d : v; } catch (e) { return d; } };
 const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
-function banner(text, cls) { // a clear message at the top of the page
-  try {
-    const d = document.createElement('div'); d.className = 'status ' + (cls || 'bad'); d.setAttribute('role', 'alert');
-    d.style.cssText = 'margin:10px 0;padding:12px 14px;border:1px solid currentColor;border-radius:12px;font-size:15px;line-height:1.45';
-    d.textContent = text; const a = $('#chips'); if (a && a.parentNode) a.parentNode.insertBefore(d, a.nextSibling); else document.body.prepend(d); return d;
-  } catch (e) {}
+const hadBefore = lsGet('vm.boots', null) !== null || lsGet('vm.log', '') !== ''; // an older version of the app ran here before: skip the first-time setup
+
+// ---------- messages: notices at the top, one dialog, one toast ----------
+const noticesEl = $('#notices');
+function clearNotice(id) { noticesEl.querySelectorAll('[data-id="' + id + '"]').forEach((n) => n.remove()); }
+function notice(text, cls = 'warn', o = {}) {
+  if (o.id) clearNotice(o.id);
+  const d = el('div', 'notice ' + cls); d.setAttribute('role', cls === 'bad' ? 'alert' : 'status'); if (o.id) d.dataset.id = o.id;
+  d.appendChild(el('span', '', text));
+  const acts = o.actions && o.actions.length ? o.actions : [{ label: 'OK' }];
+  for (const a of acts) { const b = el('button', '', a.label); b.onclick = () => { d.remove(); if (a.fn) a.fn(); }; d.appendChild(b); }
+  noticesEl.appendChild(d); return d;
 }
+let dlgChain = Promise.resolve();
+function choose(title, text, buttons) { // shows a dialog and answers with the number of the button that was tapped
+  const p = dlgChain.then(() => new Promise((res) => {
+    const dlg = $('#dlg'), box = $('#dlgBtns'); $('#dlgTitle').textContent = title; $('#dlgText').textContent = text; box.innerHTML = '';
+    buttons.forEach((b, i) => { const x = el('button', i === 0 ? 'primary' : '', b); x.onclick = () => { dlg.hidden = true; res(i); }; box.appendChild(x); });
+    dlg.hidden = false; box.firstChild.focus();
+  }));
+  dlgChain = p.catch(() => {}); return p;
+}
+const ask = async (title, text, ok = 'OK', no = 'Cancel') => (await choose(title, text, no ? [ok, no] : [ok])) === 0;
+let toastT = null;
+function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => { t.hidden = true; }, 3200); }
+
 // all three files must be from the same download
 {
   const metaV = document.querySelector('meta[name="vm-version"]'); const stale = [];
   if (!metaV || metaV.content !== String(APP_VERSION)) stale.push('index.html');
   if (R.RULES_VERSION !== APP_VERSION) stale.push('rules.js');
-  if (stale.length) banner('These files on the phone are out of date: ' + stale.join(' and ') + '. In GitHub, upload all 3 files (app.js, rules.js, index.html) from the newest download, wait a minute, then fully close and reopen the app.');
+  if (stale.length) notice('Some files on this phone are out of date (' + stale.join(' and ') + '). In GitHub, upload all the files from the newest download, wait a minute, then fully close and reopen the app.', 'bad', { id: 'ver' });
 }
 
 // ---------- log (the last 70 lines are also kept on the phone, so they survive a restart) ----------
@@ -33,33 +55,24 @@ const prevLog = lsGet('vm.log', ''); const ring = [];
 const clock = () => new Date().toLocaleTimeString('en-AU', { hour12: false });
 function log(...a) {
   const line = '[' + ((performance.now() - t00) / 1000).toFixed(1).padStart(6) + 's] ' + a.join(' ');
-  logEl.textContent += line + '\n'; logEl.scrollTop = logEl.scrollHeight; console.log(line);
+  logEl.textContent += line + '\n'; logEl.scrollTop = logEl.scrollHeight;
   ring.push(clock() + ' ' + line); if (ring.length > 70) ring.shift(); lsSet('vm.log', ring.join('\n'));
 }
-if (prevLog.trim()) { // what happened right before the app last closed
-  try { const dt = document.createElement('details'); dt.id = 'prevLogBox'; dt.innerHTML = '<summary>Log from before the app last closed or restarted (send me a screenshot if it keeps restarting)</summary><pre style="white-space:pre-wrap;font-size:11px;max-height:260px;overflow:auto"></pre>'; dt.lastChild.textContent = prevLog; const host = logEl.closest('details'); host.parentNode.insertBefore(dt, host); } catch (e) {}
-}
-window.addEventListener('pagehide', () => log('PAGE HIDDEN OR CLOSING (pagehide)'));
+if (prevLog.trim()) { $('#prevLog').textContent = prevLog; $('#prevWrap').hidden = false; }
+window.addEventListener('pagehide', () => { log('PAGE HIDDEN OR CLOSING (pagehide)'); try { saveSess(); } catch (e) {} });
 window.addEventListener('pageshow', (e) => log('page shown', e.persisted ? '(restored from the phone\'s page cache)' : ''));
-window.addEventListener('error', (e) => log('PAGE ERROR:', e.message));
+let errShown = false;
+window.addEventListener('error', (e) => {
+  log('PAGE ERROR:', e.message);
+  if (!errShown && !/ResizeObserver/i.test(e.message || '')) { errShown = true; notice('Something went wrong inside the app (' + (e.message || 'unknown') + '). Your text is saved. If it keeps happening, close and reopen the app.', 'bad'); }
+});
 window.addEventListener('unhandledrejection', (e) => log('PROMISE ERROR:', (e.reason && e.reason.message) || e.reason));
 
-// ---------- status chips ----------
 const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
-function chip(text, cls = '') { const c = document.createElement('span'); c.className = 'chip ' + cls; c.textContent = text; $('#chips').appendChild(c); return c; }
-chip(standalone ? 'Home Screen app' : 'Safari tab', standalone ? 'good' : 'warn');
-const chipNet = chip('', '');
-function netChip() { chipNet.textContent = navigator.onLine ? 'Online' : 'Offline (Airplane Mode?)'; chipNet.className = 'chip ' + (navigator.onLine ? '' : 'good'); }
-netChip(); addEventListener('online', netChip); addEventListener('offline', netChip);
-chip('wake lock: ' + ('wakeLock' in navigator ? 'yes' : 'no'), 'wakeLock' in navigator ? 'good' : 'warn');
-chip('worklet: ' + (window.AudioWorklet ? 'yes' : 'no'), window.AudioWorklet ? 'good' : 'warn');
-chip('update 12', 'good'); // if this chip is missing at the top of the page, the phone is still running an older app.js
-if (STUB) chip('TEST MODE', 'warn');
-
-log('UA:', navigator.userAgent);
-log('standalone:', standalone, '| isolated:', self.crossOriginIsolated, '| cores:', navigator.hardwareConcurrency, '| memory(GB, rough):', navigator.deviceMemory ?? 'n/a');
+log('version', APP_VERSION, '| UA:', navigator.userAgent);
+log('standalone:', standalone, '| isolated:', self.crossOriginIsolated, '| cores:', navigator.hardwareConcurrency, '| memory(GB, rough):', navigator.deviceMemory ?? 'n/a', '| wake lock:', 'wakeLock' in navigator, '| worklet:', !!window.AudioWorklet);
+if (!standalone && !STUB) notice('Tip: you are in a Safari tab. For the microphone to work best, open Voice Memory from its Home Screen icon.', 'warn', { id: 'tab' });
 if (navigator.storage && navigator.storage.estimate) navigator.storage.estimate().then((e) => log('storage: used', Math.round(e.usage / 1e6) + ' MB of about', Math.round(e.quota / 1e6) + ' MB'));
-if (window.caches) caches.keys().then(async (ks) => { for (const k of ks) { const c = await caches.open(k); const e = await c.keys(); log('saved on this phone:', k, '=', e.length, 'files', e.length < 20 ? '' : '(many)'); } }).catch(() => {});
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().then((p) => log('persistent storage granted:', p)).catch(() => {});
 
 // ---------- offline copy of the app ----------
@@ -67,87 +80,83 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('./sw.js').then(() => log('offline copy: registered')).catch((e) => log('offline copy failed:', e.message));
 }
 
-// ---------- hosts contacted ----------
+// ---------- which hosts were contacted (shown in Settings → Privacy) ----------
 const hosts = new Map();
-function noteHost(h, what) { if (!h) return; const k = h; hosts.set(k, (hosts.get(k) || 0) + 1); renderHosts(); if (h !== location.host) log('NETWORK →', h, what || ''); }
+function noteHost(h, what) { if (!h) return; hosts.set(h, (hosts.get(h) || 0) + 1); renderHosts(); if (h !== location.host) log('NETWORK →', h, what || ''); }
 function renderHosts() {
   const ul = $('#hosts'); ul.innerHTML = '';
-  for (const [h, n] of hosts) {
-    const li = document.createElement('li'); const mine = h === location.host;
-    li.innerHTML = '<b></b> <span class="' + (mine ? 'good' : 'warn') + '"></span>';
-    li.firstChild.textContent = h; li.lastChild.textContent = mine ? '(this app\'s own site)' : '(outside: only the model download should appear here)'; ul.appendChild(li);
-  }
-  if (!hosts.size) ul.innerHTML = '<li class="good">None so far</li>';
+  for (const [h] of hosts) { const li = el('li'); li.appendChild(el('b', '', h)); li.appendChild(document.createTextNode(h === location.host ? ' (this app\'s own site)' : ' (outside: only the speech download should appear here)')); ul.appendChild(li); }
+  if (!hosts.size) ul.appendChild(el('li', '', 'None so far'));
 }
 const _fetch = window.fetch.bind(window);
 window.fetch = (input, init) => { try { noteHost(new URL(typeof input === 'string' ? input : input.url, location.href).host, 'fetch'); } catch (e) {} return _fetch(input, init); };
-setInterval(() => { for (const e of performance.getEntriesByType('resource')) { try { const h = new URL(e.name).host; if (!e._seen) { e._seen = 1; noteHost(h); } } catch (x) {} } }, 2500);
+try { new PerformanceObserver((l) => { for (const e of l.getEntries()) { try { noteHost(new URL(e.name).host); } catch (x) {} } }).observe({ type: 'resource', buffered: true }); } catch (e) {}
 renderHosts();
 
-// ---------- speech worker ----------
-let modelReady = false;
+// ---------- speech worker + model ----------
+let modelReady = false, loadState = 'idle', loadPct = 0, loadMsg = '', loadRemote = false, homeMsg = '';
 const worker = new Worker('./asr-worker.js', { type: 'module' });
 const files = new Map();
-let pendingLoad = null;
+function setLoad(state, msg) {
+  loadState = state; loadMsg = msg || '';
+  $('#modelStatus').textContent = msg || ''; $('#btnLoad').disabled = $('#btnDownload').disabled = $('#modelSel').disabled = state === 'loading';
+  renderCapture(); renderSetup();
+}
 worker.onmessage = (e) => {
   const m = e.data;
   if (m.type === 'host') noteHost(m.host, m.path);
   else if (m.type === 'progress') onProgress(m.data);
   else if (m.type === 'ready') {
-    modelReady = true; working(''); $('#bar').style.width = '100%';
-    setStatus('Ready ✓ (loaded in ' + (m.loadMs / 1000).toFixed(1) + ' s)' + (m.stub ? ' [test mode]' : ''), 'good');
-    $('#recBtn').disabled = false; log('model ready in', (m.loadMs / 1000).toFixed(1), 's'); setLoadButtons(false);
-    $('#btnLoad').textContent = 'Reload model'; $('#btnLoad').classList.remove('primary');
+    modelReady = true; working(''); loadPct = 100;
+    setLoad('ready', 'Ready (loaded in ' + (m.loadMs / 1000).toFixed(1) + ' s)' + (m.stub ? ' [test mode]' : '')); log('model ready in', (m.loadMs / 1000).toFixed(1), 's');
+    clearNotice('speech');
   } else if (m.type === 'result') onResult(m);
   else if (m.type === 'error') {
     log('WORKER ERROR (' + m.where + '):', m.message);
     if (m.where === 'load') {
       working('');
       const notSaved = /not found locally|allowRemoteModels|local_files_only|Failed to fetch|404/i.test(m.message);
-      setStatus(notSaved ? 'The speech model is not saved on this phone yet. Tap "Download once…" (needs internet).' : 'Could not load the model: ' + m.message, 'bad');
-      setLoadButtons(false); $('#btnLoad').textContent = 'Try loading again'; $('#btnLoad').classList.add('primary');
-    } else if (m.where === 'transcribe') { segError(m.id, m.message); }
+      setLoad(notSaved ? 'missing' : 'error', notSaved ? 'The speech file is not saved on this phone yet.' : 'Speech could not start: ' + m.message);
+    } else if (m.where === 'transcribe') segError(m.id, m.message);
   }
 };
-worker.onerror = (e) => { working(''); log('WORKER CRASH:', e.message || e); setStatus('The speech worker crashed. Try the Tiny model, then send me a screenshot of the log.', 'bad'); setLoadButtons(false); };
-
-function setStatus(t, cls) { const s = $('#modelStatus'); s.textContent = t; s.className = 'status ' + (cls || ''); }
-function setLoadButtons(busy) { $('#btnLoad').disabled = busy; $('#btnDownload').disabled = busy; $('#modelSel').disabled = busy; }
+worker.onerror = (e) => { working(''); log('WORKER CRASH:', e.message || e); setLoad('error', 'The speech engine crashed. Try the Tiny model in Settings.'); };
 function onProgress(d) {
-  if (d.file && d.total) { files.set(d.file, { loaded: d.loaded || 0, total: d.total }); }
+  if (d.file && d.total) files.set(d.file, { loaded: d.loaded || 0, total: d.total });
   let L = 0, T = 0; for (const v of files.values()) { L += v.loaded; T += v.total; }
-  if (T) { $('#bar').style.width = Math.min(99, (L / T) * 100).toFixed(0) + '%'; setStatus('Working… ' + (L / 1e6).toFixed(1) + ' of ' + (T / 1e6).toFixed(1) + ' MB'); }
-  else setStatus('Working…');
+  if (T) { loadPct = Math.min(99, (L / T) * 100); setLoad('loading', (loadRemote ? 'Downloading speech… ' : 'Getting ready… ') + (L / 1e6).toFixed(0) + ' of ' + (T / 1e6).toFixed(0) + ' MB'); }
+  else setLoad('loading', loadRemote ? 'Downloading speech…' : 'Getting ready…');
 }
 function loadModel(remote) {
-  working('load'); modelReady = false; files.clear(); $('#bar').style.width = '3%'; setLoadButtons(true); $('#recBtn').disabled = true;
-  setStatus(remote ? 'Downloading once from huggingface.co…' : 'Loading from this phone…');
+  working('load'); modelReady = false; files.clear(); loadRemote = remote; loadPct = 3;
+  setLoad('loading', remote ? 'Downloading speech…' : 'Getting ready…');
   log('load model', $('#modelSel').value, 'remote allowed:', remote);
   worker.postMessage({ type: 'load', model: $('#modelSel').value, remote, stub: STUB });
 }
+async function downloadModel() {
+  if (await ask('Download speech once?', 'This fetches a public speech file (about 40 to 80 MB) from huggingface.co. Nothing you say or write is sent. After this the app works offline.', 'Download', 'Not now')) loadModel(true);
+}
 $('#btnLoad').onclick = () => loadModel(false);
-$('#btnDownload').onclick = () => {
-  if (confirm('Download the speech model once from huggingface.co?\n\nIt is a public file (about 40–80 MB). Nothing you say or write is sent. After this the app works offline.')) loadModel(true);
-};
+$('#btnDownload').onclick = downloadModel;
+$('#btnFixSpeech').onclick = () => { if (loadState === 'missing') downloadModel(); else loadModel(false); };
+
 // ---- crash guard: if the phone shuts the app down (usually because it ran out of memory), the next start must not walk into the same wall ----
 const TINY = 'Xenova/whisper-tiny.en';
 const BOOTS = (() => { const now = Date.now(); let a = []; try { a = JSON.parse(lsGet('vm.boots', '[]')).filter((t) => now - t < 180000); } catch (e) {} a.push(now); lsSet('vm.boots', JSON.stringify(a)); return a.length; })();
 const died = (() => { try { return JSON.parse(lsGet('vm.working', 'null')); } catch (e) { return null; } })();
 function working(what) { lsSet('vm.working', what ? JSON.stringify({ what, model: $('#modelSel').value, t: Date.now() }) : ''); }
-// the saved model loads by itself when the app opens (it only ever reads from this phone; "Download once" is still your tap)
 try { const sv = localStorage.getItem('vm.model'); if (sv && [...$('#modelSel').options].some((o) => o.value === sv)) $('#modelSel').value = sv; } catch (e) {}
-$('#modelSel').onchange = () => { try { localStorage.setItem('vm.model', $('#modelSel').value); } catch (e) {} loadModel(false); };
+$('#modelSel').onchange = () => { lsSet('vm.model', $('#modelSel').value); loadModel(false); };
 let autoLoad = true;
 if (died) log('THE LAST SESSION ENDED WITHOUT FINISHING, while:', died.what, '| model:', died.model, '| starts in 3 min:', BOOTS);
 if (died && died.model && died.model !== TINY && (died.what === 'load' || BOOTS >= 2)) {
   $('#modelSel').value = TINY; lsSet('vm.model', TINY);
-  banner('The phone shut the app down while it was using the bigger "Base" speech model. I switched back to the smaller Tiny model so the app stays up. You can try Base again later from the list in step 1.', 'warn');
+  notice('The phone shut the app down while it was using the bigger Base speech model, so I switched back to the smaller Tiny one. You can try Base again in Settings, Speech.', 'warn');
 }
 if (BOOTS >= 3 && died) { // opened 3 times in 3 minutes AND the last start died in the middle of loading or working: that is a crash loop (reopening 3 times in a row after an update is normal)
   autoLoad = false;
-  banner('The app restarted ' + BOOTS + ' times in a few minutes, so it started in safe mode. The speech model is not loaded. You can still use your saved text and cards. When you want to record, tap "Load saved model" in step 1. If it restarts again, open the log at the bottom and send me a screenshot.', 'warn');
+  notice('The app restarted ' + BOOTS + ' times in a few minutes, so speech is switched off for now. Your saved text is still here. Tap "Load speech" when you want to record. If it keeps restarting, open Settings, Help, Technical log and send me a screenshot.', 'warn');
 }
-if (autoLoad) loadModel(false); else setStatus('Safe mode: tap "Load saved model" when you want to record.', 'warn');
 
 // ---------- audio helpers ----------
 class Resampler { // simple averaging down-sampler to 16 kHz
@@ -215,250 +224,497 @@ class Segmenter { // cuts the stream at pauses so words are not chopped in half
   }
 }
 
-// ---------- recording ----------
-let ctx, stream, node, sink, resampler, segmenter, wake = null;
-let recording = false, tStart = 0, captured = 0, segId = 0, inflight = 0, doneCount = 0, audioSecsDone = 0, computeMsDone = 0;
+// ---------- recording: record, pause, resume, stop ----------
+let ctx, stream, src, node, sink, resampler, segmenter, wake = null;
+let recording = false, paused = false, starting = false, pauseNote = '';
+let tRun = 0, elapsedBase = 0, captured = 0, segId = 0, inflight = 0, doneCount = 0, audioSecsDone = 0, computeMsDone = 0, failed = 0;
 let wordList = [];
-const transcript = []; const segEls = new Map(); const segAudioSecs = new Map(); const segSpeech = new Map();
+const transcript = []; const segAudioSecs = new Map(); const segSpeech = new Map();
 
-function fmtT(s) { s = Math.floor(s); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); }
+const fmtT = (s) => { s = Math.floor(s); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
+const elapsed = () => elapsedBase + (recording && !paused ? (performance.now() - tRun) / 1000 : 0);
 let tick = null, lastLvl = 0;
 function levelLog(force) {
-  if (!segmenter || !recording && !force) return;
+  if (!segmenter || (!recording && !force)) return;
   if (!force && performance.now() - lastLvl < 10000) return; lastLvl = performance.now();
   log('levels (x1000): loudest in last 10 s', Math.round(segmenter.winPeak * 1000), '| room quiet level', Math.round(segmenter.floor * 1000), '| speech trigger', Math.round(segmenter.thr * 1000), '| speech frames', segmenter.winSpeech);
   segmenter.winPeak = 0; segmenter.winSpeech = 0;
 }
-function refreshStats() {
-  const el = recording ? (performance.now() - tStart) / 1000 : 0;
-  if (recording) $('#timer').textContent = fmtT(el);
-  if (ctx && el > 0) { const got = captured / ctx.sampleRate; $('#sAudio').textContent = got.toFixed(0) + ' s / ' + el.toFixed(0) + ' s'; }
-  $('#sSpeed').textContent = audioSecsDone > 0 ? (computeMsDone / 1000 / audioSecsDone).toFixed(2) + '×' : '–';
-  $('#sQueue').textContent = inflight; $('#sDone').textContent = doneCount;
-  const sg = segmenter, lv = sg && recording ? sg.level : 0;
-  $('#meter').style.width = (lv > 0 ? Math.max(0, Math.min(100, (20 * Math.log10(lv) + 60) * 2)) : 0) + '%'; // log scale: even a quiet voice moves it
-  $('#meter').className = sg && sg.hot ? 'hot' : '';
-  if (sg) {
-    $('#sHeard').textContent = (sg.speechTotal * 0.02).toFixed(0) + ' s';
-    $('#sLevels').textContent = Math.round(sg.peak * 1000) + ' · ' + Math.round(sg.floor * 1000) + ' · ' + Math.round(sg.thr * 1000);
-  }
+function tickUI() {
+  if (recording && !paused) $('#timer').textContent = fmtT(elapsed());
+  const lv = segmenter && recording && !paused ? segmenter.level : 0;
+  app.style.setProperty('--lvl', (lv > 0 ? Math.max(0, Math.min(1, (20 * Math.log10(lv) + 60) / 50)) : 0).toFixed(2));
+  levelLog();
 }
 
-async function startRec() {
-  if (!modelReady) return;
-  try {
-    stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: true } });
-  } catch (e) { log('Microphone refused:', e.name, e.message); alert('The microphone was blocked. In Settings → Apps → Safari (or the Home Screen app) allow the microphone, then try again.'); return; }
-  ctx = new (window.AudioContext || window.webkitAudioContext)();
-  ctx.onstatechange = () => log('audio engine state →', ctx && ctx.state);
-  try { await ctx.resume(); await ctx.audioWorklet.addModule('./recorder-worklet.js'); }
-  catch (e) { log('audio setup failed:', e.message); alert('Audio setup failed: ' + e.message); stopTracks(); return; }
-  log('mic sample rate:', ctx.sampleRate);
-  const src = ctx.createMediaStreamSource(stream);
-  node = new AudioWorkletNode(ctx, 'rec-proc'); sink = ctx.createGain(); sink.gain.value = 0;
-  src.connect(node); node.connect(sink); sink.connect(ctx.destination);
-  resampler = new Resampler(ctx.sampleRate, 16000);
-  segmenter = new Segmenter(submit);
-  captured = 0; tStart = performance.now(); recording = true; working('work');
-  node.port.onmessage = (e) => { captured += e.data.length; segmenter.push(resampler.push(e.data)); };
-  const tr = stream.getAudioTracks()[0];
-  tr.onended = () => log('MIC TRACK ENDED at', ((performance.now() - tStart) / 1000).toFixed(0), 's'); tr.onmute = () => log('mic muted by iOS'); tr.onunmute = () => log('mic unmuted');
-  if ($('#wakeToggle').checked) await getWake();
-  $('#recBtn').classList.add('on'); $('#recBtn').textContent = 'Stop'; $('#segs').innerHTML = ''; $('#btnCopyT').disabled = true; $('#btnToBrain').disabled = true;
-  transcript.length = 0; segSpeech.clear(); doneCount = 0; audioSecsDone = 0; computeMsDone = 0; segEls.clear(); renderSaid();
-  tick = setInterval(() => { refreshStats(); levelLog(); }, 250); lastLvl = performance.now(); log('recording started');
+const getMic = () => {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return Promise.reject(Object.assign(new Error('Recording is not available here'), { name: 'NotSupportedError' }));
+  return navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: true } });
+};
+function hideMicError() { $('#micError').hidden = true; }
+function showMicError(e) {
+  const n = (e && e.name) || ''; let title = 'The microphone could not start', body = (e && e.message) || 'Something went wrong.';
+  if (n === 'NotAllowedError' || n === 'SecurityError') { title = 'The microphone is switched off for this app'; body = 'Open the iPhone Settings app, tap Privacy & Security, then Microphone, and switch on Voice Memory (or Safari). Then come back and try again.'; }
+  else if (n === 'NotFoundError' || n === 'OverconstrainedError') { title = 'No microphone found'; body = 'The phone did not report a microphone. Unplug any headset and try again.'; }
+  else if (n === 'NotReadableError' || n === 'AbortError') { title = 'Another app is using the microphone'; body = 'Close the other app or end the call, then try again.'; }
+  else if (n === 'NotSupportedError') { title = 'Recording is not available here'; body = 'Open Voice Memory from its Home Screen icon, not from inside another app.'; }
+  log('Microphone problem:', n, (e && e.message) || '');
+  const box = $('#micError'); box.innerHTML = '';
+  box.appendChild(el('b', '', title)); box.appendChild(el('div', '', body + ' You can also tap "Type instead" below.'));
+  box.hidden = false;
+}
+function hookTrack() {
+  const tr = stream && stream.getAudioTracks()[0]; if (!tr) return;
+  tr.onended = () => { log('MIC TRACK ENDED'); if (recording && !paused) pauseRec('The microphone was taken away (a call or another app). Tap play to carry on, or the square to use what I have.'); };
+  tr.onmute = () => log('mic muted by iOS'); tr.onunmute = () => log('mic unmuted');
 }
 function stopTracks() { try { stream && stream.getTracks().forEach((t) => t.stop()); } catch (e) {} stream = null; }
-async function stopRec() {
-  if (!recording) return; recording = false;
-  segmenter.push(new Float32Array(0)); segmenter.flush(); levelLog(true);
-  try { node.port.onmessage = null; node.disconnect(); } catch (e) {}
-  stopTracks(); try { await ctx.close(); } catch (e) {} releaseWake();
-  clearInterval(tick); refreshStats(); $('#recBtn').classList.remove('on'); $('#recBtn').textContent = 'Record';
-  const secs = (performance.now() - tStart) / 1000; log('recording stopped after', secs.toFixed(0), 's; mic delivered', (captured / ctx.sampleRate).toFixed(0), 's of audio');
-  renderSaid(); if (inflight === 0) finishUp();
-}
-async function getWake() { try { if ('wakeLock' in navigator) { wake = await navigator.wakeLock.request('screen'); log('screen-awake lock on'); wake.addEventListener('release', () => log('screen-awake lock released')); } } catch (e) { log('screen-awake lock refused:', e.name); } }
+async function getWake() { try { if ('wakeLock' in navigator && !wake) { wake = await navigator.wakeLock.request('screen'); wake.addEventListener('release', () => { wake = null; }); } } catch (e) { log('screen-awake lock refused:', e.name); } }
 function releaseWake() { try { wake && wake.release(); } catch (e) {} wake = null; }
-document.addEventListener('visibilitychange', () => {
-  log('page is now', document.visibilityState, recording ? '(recording)' : '');
-  if (document.visibilityState === 'visible' && recording && $('#wakeToggle').checked && !wake) getWake();
-});
-$('#recBtn').onclick = () => (recording ? stopRec() : startRec());
+
+async function startRec() {
+  if (recording || starting || !modelReady || app.dataset.phase !== 'home') return;
+  starting = true; hideMicError(); homeMsg = ''; renderCapture();
+  try { stream = await getMic(); } catch (e) { starting = false; showMicError(e); return; }
+  try {
+    ctx = new (window.AudioContext || window.webkitAudioContext)();
+    ctx.onstatechange = () => { log('audio engine state →', ctx && ctx.state); if (ctx && ctx.state === 'interrupted' && recording && !paused) pauseRec('The phone interrupted the recording (a call or another app). Tap play to carry on.'); };
+    await ctx.resume(); await ctx.audioWorklet.addModule('./recorder-worklet.js');
+  } catch (e) { log('audio setup failed:', e.message); stopTracks(); try { ctx && ctx.close(); } catch (x) {} starting = false; showMicError({ name: 'AudioError', message: 'Audio setup failed: ' + e.message }); return; }
+  log('mic sample rate:', ctx.sampleRate);
+  src = ctx.createMediaStreamSource(stream);
+  node = new AudioWorkletNode(ctx, 'rec-proc'); sink = ctx.createGain(); sink.gain.value = 0;
+  src.connect(node); node.connect(sink); sink.connect(ctx.destination);
+  resampler = new Resampler(ctx.sampleRate, 16000); segmenter = new Segmenter(submit);
+  transcript.length = 0; segSpeech.clear(); segAudioSecs.clear(); doneCount = 0; audioSecsDone = 0; computeMsDone = 0; failed = 0; captured = 0;
+  elapsedBase = 0; tRun = performance.now(); recording = true; paused = false; pauseNote = '';
+  node.port.onmessage = (e) => { captured += e.data.length; segmenter.push(resampler.push(e.data)); };
+  hookTrack(); await getWake();
+  working('work'); setPhase('recording'); renderLive();
+  tick = setInterval(tickUI, 120); lastLvl = performance.now(); starting = false; log('recording started');
+}
+async function pauseRec(why) {
+  if (!recording || paused) return;
+  paused = true; elapsedBase += (performance.now() - tRun) / 1000; pauseNote = why || '';
+  try { segmenter.push(new Float32Array(0)); segmenter.flush(); } catch (e) {}   // whatever was said so far is turned into text while paused
+  try { stream && stream.getAudioTracks().forEach((t) => { t.enabled = false; }); await ctx.suspend(); } catch (e) { log('pause:', e.message); }
+  releaseWake(); setPhase('paused'); log('paused', why ? '(' + why + ')' : '');
+}
+async function reattachMic() { // the phone took the microphone away: ask for it again and plug it into the same recorder
+  const s = await getMic(); stopTracks(); stream = s;
+  try { src && src.disconnect(); } catch (e) {}
+  src = ctx.createMediaStreamSource(stream); src.connect(node); hookTrack(); log('microphone re-attached');
+}
+async function resumeRec() {
+  if (!recording || !paused) return; hideMicError();
+  try {
+    const tr = stream && stream.getAudioTracks()[0];
+    if (!tr || tr.readyState !== 'live') await reattachMic(); else tr.enabled = true;
+    await ctx.resume();
+    if (ctx.state !== 'running') throw Object.assign(new Error('The audio engine did not restart'), { name: 'AudioError' });
+  } catch (e) { showMicError(e); return; }   // stays paused: you can still tap the square to use what was recorded
+  paused = false; pauseNote = ''; tRun = performance.now(); await getWake(); setPhase('recording'); log('resumed');
+}
+async function stopRec() {
+  if (!recording) return;
+  if (!paused) elapsedBase += (performance.now() - tRun) / 1000;
+  recording = false; paused = false; clearInterval(tick); app.style.setProperty('--lvl', '0');
+  try { segmenter.push(new Float32Array(0)); segmenter.flush(); } catch (e) {}
+  levelLog(true); setPhase('processing');
+  try { node.port.onmessage = null; node.disconnect(); } catch (e) {}
+  stopTracks(); releaseWake(); try { await ctx.close(); } catch (e) {}
+  log('recording stopped after', elapsedBase.toFixed(0), 's; mic delivered', (captured / (ctx ? ctx.sampleRate : 48000)).toFixed(0), 's of audio');
+  if (inflight === 0) afterTranscribe();
+}
+$('#recBtn').onclick = () => { if (recording) stopRec(); else startRec(); };
+$('#pauseBtn').onclick = () => { if (paused) resumeRec(); else pauseRec(''); };
 
 // ---------- transcription queue ----------
 function submit(audio, speechSecs) {
   const id = ++segId; inflight++;
-  const el = document.createElement('div'); el.className = 'seg pending'; el.innerHTML = '<span>Listening…</span><small></small>';
-  el.querySelector('small').textContent = speechSecs.toFixed(1) + ' s of speech'; $('#segs').appendChild(el); segEls.set(id, el); segAudioSecs.set(id, audio.length / 16000); segSpeech.set(id, speechSecs);
-  const secsSent = audio.length / 16000;
-  renderSaid(); worker.postMessage({ type: 'transcribe', id, audio }, [audio.buffer]); log('piece', id, 'sent:', secsSent.toFixed(1), 's of audio');
+  segAudioSecs.set(id, audio.length / 16000); segSpeech.set(id, speechSecs);
+  renderLive(); renderCapture(); worker.postMessage({ type: 'transcribe', id, audio }, [audio.buffer]); log('piece', id, 'sent:', (audio.length / 16000).toFixed(1), 's of audio');
 }
-function renderSaid() { // one running paragraph, however the recorder cut the audio
-  const el = $('#said'); if (!el) return;
-  const txt = joinPieces(transcript); el.textContent = '';
-  if (txt) el.appendChild(document.createTextNode(txt));
-  if (inflight > 0) { const l = document.createElement('span'); l.className = 'live'; l.textContent = (txt ? ' ' : '') + '…'; el.appendChild(l); }
-  el.classList.toggle('empty', !txt && inflight === 0);
-  if (!txt && inflight === 0) el.textContent = recording ? 'Listening… your words will appear here as you pause.' : 'Your words will show up here as one running paragraph.';
+function renderLive() { // one running paragraph, however the recorder cut the audio
+  const box = $('#live'); const txt = joinPieces(transcript);
+  box.hidden = !((txt || inflight > 0) && app.dataset.view === 'capture');
+  if (box.hidden) return;
+  box.textContent = ''; if (txt) box.appendChild(document.createTextNode(txt));
+  if (inflight > 0) box.appendChild(el('span', 'tail', (txt ? ' ' : '') + '…'));
+  box.scrollTop = box.scrollHeight;
 }
 const NOISE = /^\s*[\[(].*[\])]\s*$/;
 const JUNK = /^\W*(?:thank you(?: so much| very much)?|thanks(?: for watching)?|you|bye(?:-bye)?|so|oh|uh|um|hmm+|mm+|yeah|yes|okay|ok)\W*$/i; // what Whisper makes up from a cough or a clunk
 function onResult(m) {
-  inflight--; const secs = segAudioSecs.get(m.id) || 0; doneCount++; audioSecsDone += secs; computeMsDone += m.ms;
+  inflight = Math.max(0, inflight - 1); const secs = segAudioSecs.get(m.id) || 0; doneCount++; audioSecsDone += secs; computeMsDone += m.ms;
+  if (STUB && STUB_SAY.length) m = { ...m, text: STUB_SAY[(m.id - 1) % STUB_SAY.length] };
   let text = (m.text || '').replace(/\[[^\]]*\]|\([^)]*\)/g, ' ').replace(/\s+/g, ' ').trim();
   if (NOISE.test(m.text || '') || !text) text = '';
   if (text) { const fw = fixWords(text, wordList); if (fw.text !== text) { log('my words:', fw.changes.join('; ')); text = fw.text; } }
   if (text && (segSpeech.get(m.id) || 0) < 2 && JUNK.test(text)) { log('piece', m.id, 'dropped (a short sound that was not speech):', JSON.stringify(text)); text = ''; }
-  const el = segEls.get(m.id);
-  if (el) { el.classList.remove('pending'); el.firstChild.textContent = text || '(no speech recognised)'; el.querySelector('small').textContent = secs.toFixed(1) + ' s of audio took ' + (m.ms / 1000).toFixed(1) + ' s to transcribe'; }
   if (text) { transcript.push(text); saveSessSoon(); }
   log('piece', m.id, 'done:', (m.ms / 1000).toFixed(1), 's for', secs.toFixed(1), 's audio →', JSON.stringify(text.slice(0, 80)));
-  renderSaid(); refreshStats(); if (!recording && inflight === 0) finishUp();
+  renderLive(); renderCapture(); if (!recording && inflight === 0 && app.dataset.phase === 'processing') afterTranscribe();
 }
-function segError(id, msg) { inflight = Math.max(0, inflight - 1); const el = segEls.get(id); if (el) { el.classList.remove('pending'); el.firstChild.textContent = 'This piece failed: ' + msg; } renderSaid(); refreshStats(); if (!recording && inflight === 0) finishUp(); }
-function finishUp() { working(''); saveSessSoon(); $('#btnCopyT').disabled = !transcript.length; $('#btnToBrain').disabled = !transcript.length; log('ALL DONE. Overall speed', audioSecsDone ? (computeMsDone / 1000 / audioSecsDone).toFixed(2) + '× real time' : 'n/a'); }
-$('#btnCopyT').onclick = async () => { try { await navigator.clipboard.writeText(joinPieces(transcript)); log('transcript copied'); } catch (e) { log('copy failed', e.message); } };
-$('#btnToBrain').onclick = () => { $('#brainText').value = joinPieces(transcript); $('#cBrain').scrollIntoView({ behavior: 'smooth' }); runBrain(); };
+function segError(id, msg) { inflight = Math.max(0, inflight - 1); failed++; log('piece', id, 'FAILED:', msg); renderLive(); renderCapture(); if (!recording && inflight === 0 && app.dataset.phase === 'processing') afterTranscribe(); }
+function afterTranscribe() { // everything said has been turned into text: go straight to the review screen
+  working('');
+  const txt = joinPieces(transcript).trim();
+  log('ALL DONE. Overall speed', audioSecsDone ? (computeMsDone / 1000 / audioSecsDone).toFixed(2) + '× real time' : 'n/a');
+  if (!txt) {
+    homeMsg = failed ? 'Part of the recording could not be turned into text. Please try again.' : 'I did not hear any words. Check that the microphone is not blocked, hold the phone a little closer, and try again.';
+    elapsedBase = 0; setPhase('home'); return;
+  }
+  if (failed) notice(failed + (failed === 1 ? ' part' : ' parts') + ' of the recording could not be turned into text. Check the words below and add anything that is missing.', 'warn');
+  setPhase('home'); openReview(txt);
+}
+
+function setPhase(p) { app.dataset.phase = p; renderCapture(); }
+function renderCapture() {
+  const ph = app.dataset.phase, active = ph === 'recording' || ph === 'paused';
+  const rb = $('#recBtn'), bar = $('#loadBar'), fix = $('#btnFixSpeech');
+  $('#pauseBtn').hidden = !active; $('#ctrlSpacer').hidden = !active; $('#micPill').hidden = !active;
+  $('#micPill').classList.toggle('paused', ph === 'paused'); $('#micPillText').textContent = ph === 'paused' ? 'Paused' : 'Microphone on';
+  $('#pauseBtn').setAttribute('aria-label', ph === 'paused' ? 'Resume recording' : 'Pause recording');
+  rb.setAttribute('aria-label', active ? 'Stop recording' : 'Start recording');
+  $('#btnSettings').disabled = ph !== 'home';
+  rb.disabled = ph === 'processing' || (ph === 'home' && !modelReady);
+  fix.hidden = true; bar.hidden = true; bar.classList.remove('busy');
+  let msg;
+  if (ph === 'recording') msg = 'Listening. Tap the square when you are done.';
+  else if (ph === 'paused') msg = pauseNote || 'Paused. Tap play to carry on, or the square to finish.';
+  else if (ph === 'processing') { msg = 'Turning your voice into text…' + (inflight > 1 ? ' (' + inflight + ' parts left)' : ''); bar.hidden = false; bar.classList.add('busy'); }
+  else if (loadState === 'ready') msg = homeMsg || 'Tap the button and start talking.';
+  else if (loadState === 'loading') { msg = loadMsg || 'Getting ready…'; bar.hidden = false; bar.firstElementChild.style.width = loadPct.toFixed(0) + '%'; }
+  else if (loadState === 'missing') { msg = 'The speech file is not saved on this phone yet.'; fix.hidden = false; fix.textContent = 'Download speech (one time)'; }
+  else if (loadState === 'safe') { msg = 'Speech is switched off because the app restarted a few times.'; fix.hidden = false; fix.textContent = 'Load speech'; }
+  else if (loadState === 'error') { msg = loadMsg || 'Speech could not start.'; fix.hidden = false; fix.textContent = 'Try again'; }
+  else msg = 'Getting ready…';
+  $('#statusLine').textContent = msg;
+  if (!(recording && !paused)) $('#timer').textContent = fmtT(elapsed());
+}
 
 // ---------- my settings (saved only on this phone) ----------
 const DEFAULT_WORDS = 'Path of Exile = path of exhale, pass of exile\nDota = dota 2, dotah\nNana = nanna';
+const untimedOn = () => lsGet('vm.untimed', '0') === '1';
+const scName = () => (lsGet('vm.scname', '') || 'Voice Memory Add').trim() || 'Voice Memory Add';
 function applyBedtime() { const [h, m] = ($('#bedtime').value || '23:00').split(':').map(Number); setBedtime(h, m); }
 $('#bedtime').value = lsGet('vm.bedtime', '23:00'); applyBedtime();
-$('#bedtime').onchange = () => { lsSet('vm.bedtime', $('#bedtime').value); applyBedtime(); log('bedtime set to', $('#bedtime').value); if ($('#brainText').value.trim() && !cards.some((c) => c.edited || c.added)) runBrain(true); };
+$('#bedtime').onchange = () => { lsSet('vm.bedtime', $('#bedtime').value); applyBedtime(); log('bedtime set to', $('#bedtime').value); if (app.dataset.view === 'review' && $('#say').value.trim() && !manualEdits()) analyse($('#say').value, { force: true }); };
 $('#words').value = lsGet('vm.words', DEFAULT_WORDS); wordList = parseWordList($('#words').value);
-$('#btnSaveWords').onclick = () => { lsSet('vm.words', $('#words').value); wordList = parseWordList($('#words').value); $('#wordsNote').textContent = 'Saved ✓ (' + wordList.length + ' words)'; log('my words saved:', wordList.length); };
+$('#btnSaveWords').onclick = () => { lsSet('vm.words', $('#words').value); wordList = parseWordList($('#words').value); $('#wordsNote').textContent = 'Saved (' + wordList.length + ' words)'; log('my words saved:', wordList.length); };
+$('#untimed').checked = untimedOn();
+$('#untimed').onchange = () => { lsSet('vm.untimed', $('#untimed').checked ? '1' : '0'); renderCards(); };
+$('#scName').value = scName();
+$('#scName').onchange = () => { lsSet('vm.scname', $('#scName').value.trim()); $('#scName').value = scName(); };
 
 // ---------- what was already sent (so a second tap never makes duplicates) ----------
 const normT = (t) => String(t).toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 function loadSent() { try { const cut = Date.now() - 3 * 86400000; return JSON.parse(lsGet('vm.sent', '[]')).filter((x) => x && x.t > cut); } catch (e) { return []; } }
-function wasSent(i, sent) { const al = i.alarmAt.getTime(); return sent.some((x) => x.k === normT(i.title) && Math.abs(x.a - al) <= 20 * 60000); }
+function wasSent(i, sent) { const al = i.alarmAt ? i.alarmAt.getTime() : 0; return sent.some((x) => x.k === normT(i.title) && (al === 0 ? x.a === 0 : x.a !== 0 && Math.abs(x.a - al) <= 20 * 60000)); }
 
-// ---------- brain + editable cards ----------
-let cards = [];                                   // what the cards on screen stand for; edits change these
+// ---------- review: the words, editable, and the reminders found in them ----------
+let cards = [], chatBits = [], analysedText = '', sentBatch = null;
 const visible = () => cards.filter((c) => !c.removed);
+const manualEdits = () => cards.some((c) => c.removed || c.edited || c.added);
 const toInput = (d) => isoLocal(d).replace(' ', 'T');
-const nextFullHour = () => { const d = new Date(); d.setMinutes(0, 0, 0); d.setHours(d.getHours() + 1); if (d.getTime() - Date.now() < 30 * 60000) d.setHours(d.getHours() + 1); return d; };
-const sendable = (c, sent) => !c.removed && c.title.trim().length >= 2 && c.alarmAt && c.alarmAt.getTime() > Date.now() && !wasSent(c, sent);
+const cap = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
+const fit = (t) => { if (!t.scrollHeight) return; t.style.height = 'auto'; t.style.height = (t.scrollHeight + 2) + 'px'; };
+const fitAll = () => { fit($('#say')); for (const c of visible()) c.fit && c.fit(); };
 
-function runBrain(force) {
-  if (!force && cards.some((c) => !c.removed && (c.edited || c.added)) && !confirm('Finding the to-dos again will replace the changes you made to the cards. Continue?')) return;
-  const r = extract($('#brainText').value, new Date());
-  cards = $('#brainText').value.trim() ? r.items.map((i) => ({ ...i, edited: false, removed: false })) : [];
-  chatBits = $('#brainText').value.trim() ? r.chat : [];
-  renderCards(); log('brain found', r.items.length, 'items,', r.items.filter((i) => i.alarmAt).length, 'with alarms');
+// what state is a reminder in?  title/past/check stop the send, none/sent are skipped (and said so), ok/none-ok go out
+function stateOf(c, sent, now) {
+  if (c.title.trim().length < 2) return { k: 'title', msg: 'Type what to remember.' };
+  if (wasSent(c, sent)) return { k: 'sent', msg: 'Already sent, so it will be skipped.' };
+  if (!c.alarmAt) return untimedOn() ? { k: 'none-ok', msg: 'No time. It goes into your list without an alert.' } : { k: 'none', msg: 'No time yet, so this one will be skipped. Pick a time to get a reminder.' };
+  if (c.alarmAt.getTime() <= now) return { k: 'past', msg: 'That time has already passed. Pick a new time.' };
+  if ((c.needsConfirm || c.needsTime) && !c.timeSet && !c.confirmed) return { k: 'check', msg: 'Check the time. ' + cap((c.reasons || [])[0] || 'I was not sure about it.') };
+  const lead = c.when && c.alarmAt && !c.timeSet ? Math.round((c.when.getTime() - c.alarmAt.getTime()) / 60000) : 0;   // say it out loud when the alert comes a little early
+  const early = lead > 0 && !(c.reasons || []).some((r) => /^before bed/.test(r)) ? ' (' + lead + ' min before ' + c.when.toLocaleTimeString('en-AU', { hour: 'numeric', minute: '2-digit', hour12: true }).replace(/\s/g, ' ').toLowerCase() + ')' : '';
+  return { k: 'ok', msg: 'Alert: ' + fmtWhen(c.alarmAt) + early + ((c.reasons || []).length && !c.timeSet ? ' · ' + c.reasons[0] : '') };
 }
-let chatBits = [];
+const BLOCKS = ['title', 'past', 'check'];
+function quickTimes() {
+  const now = new Date(); const out = [];
+  const h1 = new Date(now.getTime() + 3600000); h1.setSeconds(0, 0); out.push(['In 1 hour', h1]);
+  const eve = new Date(now); eve.setHours(18, 0, 0, 0); if (eve.getTime() - now.getTime() > 30 * 60000) out.push(['This evening, 6 pm', eve]);
+  const tom = new Date(now); tom.setDate(tom.getDate() + 1); tom.setHours(9, 0, 0, 0); out.push(['Tomorrow, 9 am', tom]);
+  return out;
+}
+const blankCard = (title, source) => ({ title: title || '', notifText: title || '', category: 'Tasks', kind: 'task', context: '', source: source || '', when: null, alarmAt: null, precision: 'none', confidence: 'high', reasons: [], needsTime: false, needsConfirm: false, edited: true, added: true, removed: false });
+
+async function analyse(text, o = {}) {
+  if (!o.force && manualEdits() && !(await ask('Replace your changes?', 'Updating the reminders from the text will replace the changes you made to them below.', 'Replace them', 'Keep my changes'))) return false;
+  analysedText = text;
+  const r = text.trim() ? extract(text, new Date()) : { items: [], chat: [] };
+  cards = r.items.map((i) => ({ ...i, edited: false, removed: false, confirmed: false })); chatBits = r.chat.slice();
+  renderCards(); updateRescan(); saveSessSoon();
+  log('found', r.items.length, 'reminder(s),', r.items.filter((i) => i.alarmAt).length, 'with a time');
+  return true;
+}
+function updateRescan() {
+  const dirty = $('#say').value.trim() !== analysedText.trim();
+  $('#rescan').hidden = !dirty; $('#rescan').textContent = visible().length ? 'Update the reminders from this text' : 'Find reminders in this text';
+}
 function renderCards() {
-  const out = $('#brainOut'); out.innerHTML = '';
-  if (!$('#brainText').value.trim() && !cards.length) out.innerHTML = '<p class="note">Nothing here yet.</p>';
-  else if (!visible().length && !chatBits.length && !cards.length) out.innerHTML = '<p class="note">No to-dos found. (This is plain chat.)</p>';
-  else if (!visible().length && !cards.length) out.innerHTML = '<p class="note">No to-dos found.</p>';
-  for (const c of cards) { if (!c.removed) out.appendChild(buildCard(c)); }
-  for (const c of cards) if (!c.removed && c.fit) c.fit();
-  if (chatBits.length) { const dt = document.createElement('details'); const s = document.createElement('summary'); s.textContent = chatBits.length + (chatBits.length === 1 ? ' bit' : ' bits') + ' treated as plain chat'; dt.appendChild(s); const p = document.createElement('p'); p.className = 'note'; p.textContent = chatBits.join('  ·  '); dt.appendChild(p); out.appendChild(dt); }
-  refreshAll();
+  const out = $('#brainOut'); out.innerHTML = ''; const vis = visible();
+  if (!vis.length) out.appendChild(el('div', 'empty', analysedText.trim() ? 'No reminders found in this text. Change the words above, or add one yourself.' : 'Nothing here yet. Type or paste text above, or add a reminder yourself.'));
+  for (const c of vis) out.appendChild(buildCard(c));
+  fitAll(); renderLeft(); refreshAll();
 }
 function buildCard(c) {
-  const d = document.createElement('div'); d.className = 'item'; c.el = d;
-  const t = document.createElement('textarea'); t.rows = 1; t.className = 'ed-title'; t.value = c.title; t.placeholder = 'What to remember'; t.setAttribute('aria-label', 'What to remember'); d.appendChild(t);
-  c.fit = () => { t.style.height = 'auto'; t.style.height = (t.scrollHeight + 2) + 'px'; };
-  t.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); t.blur(); } });
-  const row = document.createElement('div'); row.className = 'ed-row';
-  const lab = document.createElement('label'); lab.textContent = 'Buzzes at'; row.appendChild(lab);
-  const tm = document.createElement('input'); tm.type = 'datetime-local'; tm.className = 'ed-time'; tm.setAttribute('aria-label', 'When it buzzes'); if (c.alarmAt) tm.value = toInput(c.alarmAt); row.appendChild(tm);
+  const d = el('div', 'rcard'); c.el = d;
+  const t = el('textarea', 'ed-title'); t.rows = 1; t.value = c.title; t.placeholder = 'What to remember'; t.setAttribute('aria-label', 'What to remember'); t.enterKeyHint = 'done'; d.appendChild(t);
+  c.fit = () => fit(t);
+  const row = el('div', 'whenrow'); const lab = el('label', '', 'Alert at'); row.appendChild(lab);
+  const tm = el('input', 'ed-time'); tm.type = 'datetime-local'; tm.setAttribute('aria-label', 'When to alert you'); if (c.alarmAt) tm.value = toInput(c.alarmAt); row.appendChild(tm);
+  if (untimedOn()) { const nb = el('button', 'notime', 'No time'); nb.onclick = () => { tm.value = ''; setTime(null); }; row.appendChild(nb); }
   d.appendChild(row);
-  const foot = document.createElement('div'); foot.className = 'ed-foot'; d.appendChild(foot);
-  const tags = document.createElement('div'); tags.className = 'ed-tags'; foot.appendChild(tags); c.tagsEl = tags;
-  const del = document.createElement('button'); del.className = 'ed-del'; del.textContent = 'Remove'; foot.appendChild(del);
-  if (c.context) { const p = document.createElement('p'); p.textContent = 'Because: ' + c.context; d.appendChild(p); c.ctxEl = p; }
-  const why = document.createElement('p'); why.className = 'ed-why'; d.appendChild(why); c.whyEl = why;
-  if (c.source) { const p2 = document.createElement('p'); p2.textContent = 'You said: "' + c.source + '"'; d.appendChild(p2); }
-  t.addEventListener('input', () => { t.value = t.value.replace(/\n/g, ' '); c.fit(); c.title = t.value; c.notifText = t.value.trim(); c.context = ''; if (c.ctxEl) { c.ctxEl.remove(); c.ctxEl = null; } c.edited = true; refreshAll(); });
-  tm.addEventListener('change', () => {
-    c.edited = true;
-    if (!tm.value) { c.alarmAt = null; c.when = null; c.needsTime = true; }
-    else { const v = new Date(tm.value); if (!isNaN(v)) { c.alarmAt = v; c.when = v; c.needsTime = false; c.needsConfirm = false; c.precision = 'exact'; c.timeSet = true; } }
-    refreshAll();
-  });
-  del.addEventListener('click', () => { c.removed = true; d.remove(); log('removed card:', c.title); refreshAll(); });
+  const quick = el('div', 'quick'); c.quickEl = quick;
+  for (const [label, dt] of quickTimes()) { const b = el('button', '', label); b.onclick = () => { tm.value = toInput(dt); setTime(dt); }; quick.appendChild(b); }
+  d.appendChild(quick);
+  const note = el('p', 'hint ok note'); c.noteEl = note; d.appendChild(note);
+  const hint = el('p', 'hint'); c.hintEl = hint; d.appendChild(hint);
+  const foot = el('div', 'foot'); const okb = el('button', 'okb', 'Looks right'); c.okEl = okb; const del = el('button', 'danger', 'Remove'); foot.appendChild(okb); foot.appendChild(del); d.appendChild(foot);
+  const setTime = (v) => { c.edited = true; c.confirmed = true; if (!v) { c.alarmAt = null; c.when = null; c.timeSet = true; } else { c.alarmAt = v; c.when = v; c.timeSet = true; c.needsTime = false; c.needsConfirm = false; c.precision = 'exact'; } refreshAll(); };
+  t.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); t.blur(); } });
+  t.addEventListener('input', () => { t.value = t.value.replace(/\n/g, ' '); c.fit(); c.title = t.value; c.notifText = t.value.trim(); c.context = ''; c.edited = true; refreshAll(); });
+  tm.addEventListener('change', () => { if (!tm.value) { setTime(null); return; } const v = new Date(tm.value); if (!isNaN(v)) setTime(v); });
+  okb.onclick = () => { c.confirmed = true; refreshAll(); };
+  del.onclick = () => { c.removed = true; d.remove(); log('removed reminder:', c.title); renderCards(); };
   return d;
 }
-// ---- your work survives a restart (text only, kept on this phone) ----
-const CARD_KEYS = ['title', 'notifText', 'category', 'kind', 'context', 'source', 'precision', 'confidence', 'reasons', 'needsTime', 'needsConfirm', 'edited', 'added', 'timeSet'];
+function renderLeft() {
+  const box = $('#leftList'); box.innerHTML = ''; const bits = chatBits.filter(Boolean);
+  $('#leftOut').hidden = !bits.length; $('#leftCount').textContent = bits.length ? '(' + bits.length + ')' : '';
+  bits.forEach((b, i) => {
+    const row = el('div', 'bit'); row.appendChild(el('span', '', b));
+    if (!/^\(you said|\(dropped\)$/.test(b)) { const a = el('button', '', 'Add as reminder'); a.onclick = () => { chatBits.splice(i, 1); const c = blankCard(cap(b.replace(/[.!?]+$/, '').trim()), b); cards.push(c); renderCards(); c.el.scrollIntoView({ block: 'center', behavior: 'smooth' }); }; row.appendChild(a); }
+    box.appendChild(row);
+  });
+}
+function refreshAll() {
+  saveSessSoon();
+  const sent = loadSent(), now = Date.now(); const vis = visible();
+  let ready = 0, block = 0, skipNone = 0, already = 0;
+  for (const c of vis) {
+    if (!c.hintEl) continue;
+    const st = stateOf(c, sent, now); c.state = st.k;
+    c.hintEl.textContent = st.msg; c.hintEl.className = 'hint st ' + (st.k === 'none-ok' ? 'ok' : st.k);
+    c.okEl.hidden = st.k !== 'check'; c.quickEl.hidden = !!c.alarmAt;
+    c.noteEl.textContent = c.context && !c.edited ? 'Will say: ' + c.notifText : ''; c.noteEl.hidden = !c.noteEl.textContent;
+    if (BLOCKS.includes(st.k)) block++; else if (st.k === 'sent') already++; else if (st.k === 'none') skipNone++; else ready++;
+  }
+  $('#cardCount').textContent = vis.length ? '(' + vis.length + ')' : '';
+  const send = $('#btnSend'), note = $('#barNote');
+  send.disabled = !(ready || block);
+  send.textContent = !ready && !block && already ? 'All sent' : 'Send to Shortcuts';
+  let msg = '', warn = false;
+  if (!vis.length) msg = 'Add a reminder to continue.';
+  else if (block) { msg = block === 1 ? '1 reminder needs a quick look first' : block + ' reminders need a quick look first'; warn = true; }
+  else { const bits = []; if (ready) bits.push(ready + (ready === 1 ? ' reminder' : ' reminders') + ' ready'); if (skipNone) bits.push(skipNone + ' with no time will be skipped'); if (already) bits.push(already + ' already sent'); msg = bits.join(' · '); warn = !ready; }
+  note.textContent = msg; note.classList.toggle('warn', warn);
+  const fresh = freshList(sent); $('#previewText').textContent = fresh.length ? buildShortcutPayload(fresh, { untimed: untimedOn() }) : '(nothing to send yet)'; $('#previewCount').textContent = fresh.length ? '(' + fresh.length + ')' : '';
+  $('#btnICS').disabled = !vis.some((c) => c.alarmAt && c.title.trim());
+}
+function freshList(sent) { // what would go out right now: ready, not already sent, no twins in the same batch
+  const now = Date.now(), seen = new Set(), out = [];
+  for (const c of visible()) {
+    const st = stateOf(c, sent, now); if (st.k !== 'ok' && st.k !== 'none-ok') continue;
+    const key = normT(c.title) + '|' + (c.alarmAt ? Math.round(c.alarmAt.getTime() / 1200000) : 0); if (seen.has(key)) continue; seen.add(key); out.push(c);
+  }
+  return out;
+}
+function guide(c) { // take the person to the first reminder that needs a decision
+  c.el.scrollIntoView({ block: 'center', behavior: 'smooth' }); c.el.classList.remove('flash'); void c.el.offsetWidth; c.el.classList.add('flash');
+  toast(c.state === 'title' ? 'Type what to remember, or remove it.' : c.state === 'past' ? 'Pick a new time, or remove it.' : 'Check the time, then tap "Looks right".');
+}
+
+// the words box
+let sayT = null; // while you type or fix words, the reminders follow along after a short pause (unless you changed a reminder by hand)
+$('#say').addEventListener('input', () => {
+  fit($('#say')); updateRescan(); saveSessSoon(); clearTimeout(sayT);
+  sayT = setTimeout(() => { if ($('#say').value.trim() !== analysedText.trim() && !manualEdits()) analyse($('#say').value, { force: true }); }, 800);
+});
+$('#say').addEventListener('focusout', () => { if ($('#say').value.trim() !== analysedText.trim() && !manualEdits()) analyse($('#say').value, { force: true }); });
+$('#rescan').onclick = () => analyse($('#say').value);
+$('#btnAddCard').onclick = () => { const c = blankCard(''); cards.push(c); renderCards(); c.el.scrollIntoView({ block: 'center', behavior: 'smooth' }); c.el.querySelector('.ed-title').focus(); };
+function openReview(txt) {
+  $('#say').value = txt; elapsedBase = 0; $('#timer').textContent = '0:00';
+  analyse(txt, { force: true }); setView('review');
+}
+const hasWork = () => $('#say').value.trim() || visible().length;
+function resetAll() {
+  transcript.length = 0; cards = []; chatBits = []; analysedText = ''; sentBatch = null; $('#say').value = ''; elapsedBase = 0; homeMsg = ''; failed = 0;
+  lsSet('vm.sess', ''); hideMicError(); renderLive(); renderCards(); updateRescan(); setPhase('home');
+}
+$('#btnAgain').onclick = async () => {
+  if (hasWork() && !(await ask('Record again?', 'This clears the words and reminders on this screen.', 'Clear and record again', 'Keep working'))) return;
+  resetAll(); setView('capture');
+};
+$('#btnType').onclick = () => { if (app.dataset.phase !== 'home') return; resetAll(); setView('review'); $('#say').focus(); };
+
+// ---------- views ----------
+function setView(v) {
+  app.dataset.view = v; document.body.classList.remove('editing'); $('#toast').hidden = true;
+  if (v === 'review') fitAll();
+  renderLive(); window.scrollTo(0, 0);
+  const h = v === 'review' ? $('#rvTitle') : v === 'sent' ? $('#sentTitle') : null; if (h) h.focus({ preventScroll: true });
+  saveSessSoon();
+}
+document.addEventListener('focusin', (e) => { if (e.target.closest && e.target.closest('#vReview') && e.target.matches('textarea,input')) { document.body.classList.add('editing'); $('#btnDoneSay').hidden = e.target.id !== 'say'; } });
+$('#btnDoneSay').onclick = () => { const a = document.activeElement; if (a && a.blur) a.blur(); };
+// iPhone keeps the keyboard open when you tap empty space; here a tap (or the start of a scroll) outside any field closes it, so the Send bar always comes back
+document.addEventListener('pointerdown', (e) => { const a = document.activeElement; if (a && a.matches && a.matches('textarea,input') && !e.target.closest('textarea,input,button,label,select,summary,a')) a.blur(); });
+document.addEventListener('focusout', () => setTimeout(() => { const a = document.activeElement; if (!(a && a.matches && a.matches('textarea,input') && a.closest('#vReview'))) { document.body.classList.remove('editing'); $('#btnDoneSay').hidden = true; } }, 80));
+
+// ---------- your work survives a restart (text only, kept on this phone, removed once you confirm) ----------
+const CARD_KEYS = ['title', 'notifText', 'category', 'kind', 'context', 'source', 'precision', 'confidence', 'reasons', 'needsTime', 'needsConfirm', 'edited', 'added', 'timeSet', 'confirmed'];
 let sessT = null; const saveSessSoon = () => { clearTimeout(sessT); sessT = setTimeout(saveSess, 300); };
 function saveSess() {
   try {
-    const o = { t: Date.now(), transcript: transcript.slice(), brain: $('#brainText').value, chat: chatBits, cards: cards.filter((c) => !c.removed).map((c) => { const x = {}; for (const k of CARD_KEYS) x[k] = c[k]; x.when = c.when ? c.when.getTime() : null; x.alarmAt = c.alarmAt ? c.alarmAt.getTime() : null; return x; }) };
+    clearTimeout(sessT);
+    const v = app.dataset.view, ph = app.dataset.phase, midRec = v === 'capture' && ph !== 'home';
+    if (v === 'capture' && !midRec) { lsSet('vm.sess', ''); return; }
+    if (midRec && !transcript.length) return;
+    if (v === 'review' && !$('#say').value.trim() && !visible().length) { lsSet('vm.sess', ''); return; }
+    const o = { t: Date.now(), v, pieces: transcript.slice(), say: $('#say').value, analysed: analysedText, chat: chatBits, batch: sentBatch,
+      cards: visible().map((c) => { const x = {}; for (const k of CARD_KEYS) x[k] = c[k]; x.when = c.when ? c.when.getTime() : null; x.alarmAt = c.alarmAt ? c.alarmAt.getTime() : null; return x; }) };
     lsSet('vm.sess', JSON.stringify(o));
   } catch (e) {}
 }
 function restoreSess() {
   let o = null; try { o = JSON.parse(lsGet('vm.sess', 'null')); } catch (e) {}
-  if (!o || Date.now() - o.t > 6 * 3600000 || !((o.cards || []).length || (o.transcript || []).length || String(o.brain || '').trim())) return false;
-  transcript.push(...(o.transcript || [])); $('#brainText').value = o.brain || ''; chatBits = o.chat || [];
+  if (!o || Date.now() - o.t > 6 * 3600000) return false;
+  const mins = Math.max(1, Math.round((Date.now() - o.t) / 60000)), ago = mins < 90 ? mins + ' min' : Math.round(mins / 60) + ' h';
+  if (o.v === 'capture') { // the app was closed in the middle of a recording
+    if (!(o.pieces || []).length) return false;
+    transcript.push(...o.pieces); openReview(joinPieces(o.pieces));
+    notice('The app closed while you were recording. This is the part I had already turned into text.', 'warn'); return true;
+  }
+  if (o.v !== 'review' && o.v !== 'sent') return false;
+  $('#say').value = o.say || ''; analysedText = o.analysed || ''; chatBits = o.chat || []; sentBatch = o.batch || null;
   cards = (o.cards || []).map((x) => ({ ...x, when: x.when ? new Date(x.when) : null, alarmAt: x.alarmAt ? new Date(x.alarmAt) : null, removed: false }));
-  $('#btnCopyT').disabled = !transcript.length; $('#btnToBrain').disabled = !transcript.length; renderSaid();
-  renderCards();
-  const mins = Math.max(1, Math.round((Date.now() - o.t) / 60000));
-  const p = document.createElement('p'); p.className = 'note'; p.id = 'restoredNote';
-  p.textContent = 'Your last work is back (saved ' + (mins < 90 ? mins + ' min' : Math.round(mins / 60) + ' h') + ' ago). ';
-  const b = document.createElement('button'); b.id = 'btnClearSess'; b.textContent = 'Clear it'; b.style.cssText = 'padding:4px 10px;font-size:13px';
-  b.onclick = () => { transcript.length = 0; $('#brainText').value = ''; cards = []; chatBits = []; lsSet('vm.sess', ''); renderCards(); renderSaid(); p.remove(); $('#btnCopyT').disabled = true; $('#btnToBrain').disabled = true; };
-  p.appendChild(b); $('#brainOut').parentNode.insertBefore(p, $('#brainOut'));
-  log('restored the last session:', transcript.length, 'pieces,', cards.length, 'cards');
+  if (!$('#say').value.trim() && !cards.length) return false;
+  renderCards(); updateRescan();
+  if (o.v === 'sent' && sentBatch) { buildSentView(); setView('sent'); }
+  else { setView('review'); notice('Your unsent work from ' + ago + ' ago is back.', 'good', { id: 'restored', actions: [{ label: 'Keep it' }, { label: 'Clear it', fn: () => { resetAll(); setView('capture'); } }] }); }
+  log('restored the last session:', cards.length, 'reminder(s), screen:', o.v);
   return true;
 }
-$('#brainText').addEventListener('input', saveSessSoon);
 
-function refreshAll() {
-  saveSessSoon();
-  const sent = loadSent(); const now = Date.now();
-  for (const c of cards) {
-    if (c.removed || !c.tagsEl) continue;
-    const tags = c.tagsEl; tags.innerHTML = '';
-    const tag = (txt, cls) => { const s = document.createElement('span'); s.className = 'tag ' + (cls || ''); s.textContent = txt; tags.appendChild(s); };
-    tag(c.category || 'Tasks');
-    if (c.alarmAt && c.alarmAt.getTime() <= now) tag('that time has passed', 't-confirm');
-    else if (!c.alarmAt) tag('no time yet: pick one to get a reminder', 't-confirm');
-    else if ((c.needsConfirm || c.needsTime) && !c.timeSet) tag('quick check needed', 't-confirm');
-    if (c.alarmAt && wasSent(c, sent)) tag('Sent ✓', 't-ok');
-    c.whyEl.textContent = c.timeSet ? '' : (c.reasons || []).join(' · ');
-  }
-  const ready = visible().filter((c) => sendable(c, sent)); const withAlarm = visible().filter((c) => c.alarmAt && c.title.trim().length >= 2);
-  $('#btnSendItems').disabled = !ready.length; $('#btnICS').disabled = !withAlarm.length;
-  $('#btnSendItems').textContent = ready.length ? 'Send ' + ready.length + (ready.length === 1 ? ' reminder' : ' reminders') : withAlarm.length ? (withAlarm.every((c) => wasSent(c, sent)) ? 'All sent ✓' : 'Nothing to send yet') : 'Send the found items';
+// ---------- send to Shortcuts, then ask honestly whether it worked ----------
+let sendLock = false;
+function launchShortcut(items, opts) { // iOS gives a web page no answer from Shortcuts, so this only hands the text over
+  const url = buildShortcutURL(items, scName(), opts || {});
+  const keep = el('a', '', 'Open Shortcuts again'); keep.href = url; const holder = $('#remLink'); holder.innerHTML = ''; holder.appendChild(keep);
+  log('opening the shortcut "' + scName() + '" with', items.length, 'reminder(s)');
+  const a = el('a'); a.href = url; a.style.cssText = 'position:fixed;left:-9999px;top:0;width:1px;height:1px'; document.body.appendChild(a); a.click(); setTimeout(() => a.remove(), 1500);
 }
-$('#btnBrain').onclick = () => runBrain();
-$('#btnAddCard').onclick = () => {
-  const d = nextFullHour();
-  const c = { title: '', notifText: '', category: 'Tasks', kind: 'task', context: '', source: '', when: d, alarmAt: d, precision: 'exact', confidence: 'high', reasons: [], needsTime: false, needsConfirm: false, edited: true, added: true, removed: false, timeSet: true };
-  cards.push(c); renderCards(); const inp = c.el.querySelector('.ed-title'); inp.scrollIntoView({ block: 'center', behavior: 'smooth' }); inp.focus();
-};
-
-// ---------- hand-off to Reminders ----------
-function openShortcut(items) {
-  const url = buildShortcutURL(items);
-  const holder = $('#remLink'); holder.innerHTML = '';
-  const a = document.createElement('a'); a.className = 'btn'; a.href = url; a.textContent = 'Tap here if nothing opened'; holder.appendChild(a);
-  log('opening shortcut with', items.filter((i) => i.alarmAt).length, 'reminder(s)');
-  a.click();
-}
-$('#btnSendItems').onclick = () => {
-  const sent = loadSent(); const fresh = visible().filter((c) => sendable(c, sent));
-  if (!fresh.length) { $('#sentNote').textContent = 'Nothing new to send: everything here was already sent.'; return; }
-  for (const c of fresh) sent.push({ k: normT(c.title), a: c.alarmAt.getTime(), t: Date.now() });
+function onSend() {
+  if (sendLock) return;
+  const sent = loadSent(), now = Date.now();
+  const bad = visible().find((c) => BLOCKS.includes(stateOf(c, sent, now).k)); if (bad) { bad.state = stateOf(bad, sent, now).k; guide(bad); return; }
+  const fresh = freshList(sent); if (!fresh.length) { toast('Everything here was already sent.'); return; }
+  sendLock = true; setTimeout(() => { sendLock = false; }, 6000); $('#btnSend').disabled = true;
+  const stamp = Date.now();
+  for (const c of fresh) sent.push({ k: normT(c.title), a: c.alarmAt ? c.alarmAt.getTime() : 0, t: stamp });
   lsSet('vm.sent', JSON.stringify(sent));
-  const hm = new Date().toLocaleTimeString('en-AU', { hour: 'numeric', minute: '2-digit', hour12: true });
-  $('#sentNote').textContent = 'Sent ' + fresh.length + (fresh.length === 1 ? ' reminder' : ' reminders') + ' to Apple Reminders at ' + hm + '. Check the Reminders app.';
-  openShortcut(fresh.map((c) => ({ title: c.title.trim(), notifText: (c.notifText || c.title).trim(), alarmAt: c.alarmAt, when: c.when }))); refreshAll();
+  sentBatch = { t: stamp, items: fresh.map((c) => ({ title: c.title.trim(), at: c.alarmAt ? c.alarmAt.getTime() : null })) };
+  const items = fresh.map((c) => ({ title: c.title.trim(), notifText: (c.notifText || c.title).trim(), alarmAt: c.alarmAt }));
+  buildSentView(); setView('sent'); saveSess();       // saved before leaving, so coming back (or a restart) finds this screen
+  launchShortcut(items, { untimed: untimedOn() });
+}
+function buildSentView() {
+  const b = sentBatch; if (!b) return; const n = b.items.length;
+  $('#sentTitle').textContent = n === 1 ? '1 reminder sent' : n + ' reminders sent';
+  $('#sentText').textContent = 'Shortcuts should open, add ' + (n === 1 ? 'it' : 'them') + ', then open Reminders. When you are back here, tell me if ' + (n === 1 ? 'it arrived' : 'they all arrived') + '. I cannot see inside Reminders myself.';
+  const box = $('#sentList'); box.innerHTML = '';
+  for (const i of b.items) { const r = el('div'); r.appendChild(el('span', '', i.title)); r.appendChild(el('em', '', i.at ? fmtWhen(new Date(i.at)) : 'no alert')); box.appendChild(r); }
+  $('#btnAllThere').textContent = n === 1 ? 'Yes, it is there' : 'Yes, they are all there'; $('#btnNotThere').textContent = n === 1 ? 'No, send it again' : 'No, send them again';
+}
+$('#btnSend').onclick = onSend;
+$('#btnAllThere').onclick = () => { resetAll(); setView('capture'); toast('Done. Ready for the next one.'); };
+$('#btnNotThere').onclick = () => { // forget this batch so it can go again, and take the person to the fix
+  if (sentBatch) { const keep = loadSent().filter((x) => x.t !== sentBatch.t); lsSet('vm.sent', JSON.stringify(keep)); sentBatch = null; }
+  setView('review'); renderCards(); toast('Nothing was marked as sent. Check Settings, Shortcut setup, then send again.');
+  if (lsGet('vm.scok', '') !== '1') openSettings('accShortcut');
 };
-$('#btnForgetSent').onclick = () => { lsSet('vm.sent', '[]'); $('#sentNote').textContent = 'Forgot the sent list. The next tap will send everything again.'; log('sent list cleared'); refreshAll(); };
+$('#btnBackReview').onclick = () => { setView('review'); renderCards(); };
+$('#btnOpenRem').onclick = () => { log('trying to open Reminders directly'); location.href = 'x-apple-reminderkit://'; };
+
+// ---------- settings sheet ----------
+function openSettings(which) {
+  $('#settings').hidden = false; document.body.style.overflow = 'hidden'; renderHosts(); $('#ver').textContent = APP_VERSION + (STUB ? ' (test mode)' : '');
+  $('#settings').scrollTop = 0;
+  if (which) { const d = $('#' + which); if (d) { d.open = true; d.scrollIntoView({ block: 'start' }); } }
+}
+function closeSettings() { $('#settings').hidden = true; document.body.style.overflow = ''; }
+$('#btnSettings').onclick = () => openSettings();
+$('#btnCloseSettings').onclick = closeSettings;
+$('#btnClearText').onclick = async () => { if (await ask('Delete the saved text?', 'This removes the words and reminders on the screen and the saved copy on this phone. Reminders already in Apple Reminders are not touched.', 'Delete', 'Cancel')) { resetAll(); setView('capture'); closeSettings(); toast('Deleted.'); } };
+$('#btnCopyLog').onclick = async () => { try { await navigator.clipboard.writeText(logEl.textContent); toast('Log copied'); } catch (e) { toast('Could not copy'); } };
 $('#btnICS').onclick = () => {
   const blob = new Blob([buildICS(visible().filter((c) => c.alarmAt && c.title.trim()))], { type: 'text/calendar' }); const url = URL.createObjectURL(blob);
-  const holder = $('#remLink'); holder.innerHTML = ''; const a = document.createElement('a'); a.className = 'btn'; a.href = url; a.textContent = 'Open calendar file'; holder.appendChild(a); a.click();
+  const a = el('a', '', 'Open calendar file'); a.href = url; a.click();
 };
 
-$('#btnCopyLog').onclick = async () => { try { await navigator.clipboard.writeText(logEl.textContent); log('log copied'); } catch (e) { log('copy failed:', e.message); } };
-if (!restoreSess()) runBrain(true);
-window.__vm = { extract, renderSaid, get ready() { return modelReady; }, get transcript() { return transcript; }, get inflight() { return inflight; }, get items() { return visible(); } };
+// ---------- testing the shortcut ----------
+function runTest() {
+  const d = new Date(Date.now() + 2 * 60000); d.setSeconds(0, 0);
+  const items = [{ title: 'Voice Memory test', notifText: 'Voice Memory test', alarmAt: d }];
+  if (untimedOn()) items.push({ title: 'Voice Memory test (no time)', notifText: 'Voice Memory test (no time)', alarmAt: null });
+  lsSet('vm.test', JSON.stringify({ t: Date.now() })); log('shortcut test started');
+  launchShortcut(items, { untimed: untimedOn() });
+}
+let askingTest = false;
+async function checkTest() { // after the shortcut ran, the person comes back and tells us what they saw
+  let o = null; try { o = JSON.parse(lsGet('vm.test', 'null')); } catch (e) {}
+  if (!o || askingTest) return; if (Date.now() - o.t > 20 * 60000) { lsSet('vm.test', ''); return; }
+  if (Date.now() - o.t < 1500) return;
+  askingTest = true;
+  const a = await choose('Did the test work?', 'Look in Reminders: is there a reminder called "Voice Memory test" for about 2 minutes from when you tapped?', ['Yes, and Reminders opened by itself', 'Yes, but Reminders did not open', 'No, nothing appeared']);
+  askingTest = false; lsSet('vm.test', '');
+  if (a === 0 || a === 1) { lsSet('vm.scok', '1'); renderSetup(); }
+  if (a === 0) toast('Connected. You are all set.');
+  else if (a === 1) { toast('Reminders work. Add change 1 to open Reminders automatically.'); openSettings('accShortcut'); }
+  else { toast('Check the shortcut name and steps below.'); openSettings('accShortcut'); }
+}
+$('#btnTest').onclick = () => { closeSettings(); runTest(); };
+
+// ---------- first-time setup (only for a brand-new install) ----------
+const stepDone = (sel, done) => $(sel).classList.toggle('done', done), tickMark = (sel, done) => { $(sel + ' .dot').textContent = done ? '✓' : ''; };
+function renderSetup() {
+  if ($('#setup').hidden) return;
+  const model = modelReady, mic = lsGet('vm.mic', '') === '1', sc = lsGet('vm.scok', '') === '1';
+  for (const [sel, d] of [['#stModel', model], ['#stMic', mic], ['#stSc', sc]]) { stepDone(sel, d); tickMark(sel, d); }
+  $('#stModelText').textContent = model ? 'Done. Speech works offline now.' : loadState === 'loading' ? loadMsg : 'Downloads a speech file once (about 40 MB). Needs internet this one time. Nothing you say is ever sent.';
+  $('#btnSetupModel').hidden = model; $('#btnSetupModel').disabled = loadState === 'loading';
+  $('#btnSetupMic').hidden = mic; $('#stMic .txt p').textContent = mic ? 'Allowed.' : 'Allow it when the phone asks.';
+  $('#stSc .row2').hidden = sc; $('#btnSetupHow').hidden = sc; $('#stSc .txt p').textContent = sc ? 'Connected.' : 'Voice Memory hands your reminders to an Apple Shortcut. Test it, or tell me it is already set up.';
+  $('#btnSetupFinish').disabled = !(model && mic && sc);
+}
+function finishSetup() { lsSet('vm.setup', '1'); $('#setup').hidden = true; document.body.style.overflow = ''; log('setup closed'); }
+$('#btnSetupModel').onclick = downloadModel;
+$('#btnSetupMic').onclick = async () => { try { const s = await getMic(); s.getTracks().forEach((t) => t.stop()); lsSet('vm.mic', '1'); renderSetup(); } catch (e) { await ask('The microphone is off', 'Open iPhone Settings, Privacy & Security, Microphone, and switch on Voice Memory (or Safari). Then come back and tap the button again.', 'OK', null); } };
+$('#btnSetupSc').onclick = runTest;
+$('#btnSetupScDone').onclick = () => { lsSet('vm.scok', '1'); renderSetup(); };
+$('#btnSetupHow').onclick = () => openSettings('accShortcut');
+$('#btnSetupFinish').onclick = finishSetup; $('#btnSetupSkip').onclick = finishSetup;
+
+// ---------- app switching ----------
+document.addEventListener('visibilitychange', () => {
+  log('page is now', document.visibilityState, recording ? '(recording)' : '');
+  if (document.hidden) { if (recording && !paused) pauseRec('You left the app, so I paused the recording. Tap play to carry on.'); saveSess(); }
+  else { if (recording && !paused) getWake(); checkTest(); }
+});
+
+// ---------- go ----------
+function boot() {
+  if (!restoreSess()) { renderCards(); updateRescan(); setView('capture'); }
+  if (!lsGet('vm.setup', '')) { if (hadBefore) lsSet('vm.setup', '1'); else { $('#setup').hidden = false; document.body.style.overflow = 'hidden'; } }
+  if (autoLoad) loadModel(false); else setLoad('safe', 'Speech is switched off after restarts.');
+  renderCapture(); renderSetup(); checkTest();
+}
+boot();
+window.__vm = { extract, analyse, get ready() { return modelReady; }, get transcript() { return transcript; }, get inflight() { return inflight; }, get items() { return visible(); }, get view() { return app.dataset.view; }, get phase() { return app.dataset.phase; }, get sentBatch() { return sentBatch; }, endTrack() { const t = stream && stream.getAudioTracks()[0]; if (t && t.onended) t.onended(); } };
