@@ -1,5 +1,5 @@
 // Keeps the app's own files on the phone so it opens with no internet.
-const VERSION = 'vm-step0-v2';
+const VERSION = 'vm-step0-v3';
 const SHELL = ['./', 'index.html', 'app.js', 'rules.js', 'asr-worker.js', 'recorder-worklet.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png',
   'transformers.web.min.js', 'ort-wasm-simd-threaded.mjs', 'ort-wasm-simd-threaded.wasm'];
 self.addEventListener('install', (e) => {

@@ -243,7 +243,7 @@ function runBrain() {
     const p2 = document.createElement('p'); p2.textContent = 'You said: "' + i.source + '"'; d.appendChild(p2);
     out.appendChild(d);
   }
-  if (r.chat.length) { const dt = document.createElement('details'); const s = document.createElement('summary'); s.textContent = r.chat.length + ' bits treated as plain chat'; dt.appendChild(s); const p = document.createElement('p'); p.className = 'note'; p.textContent = r.chat.join('  ·  '); dt.appendChild(p); out.appendChild(dt); }
+  if (r.chat.length) { const dt = document.createElement('details'); const s = document.createElement('summary'); s.textContent = r.chat.length + (r.chat.length === 1 ? ' bit' : ' bits') + ' treated as plain chat'; dt.appendChild(s); const p = document.createElement('p'); p.className = 'note'; p.textContent = r.chat.join('  ·  '); dt.appendChild(p); out.appendChild(dt); }
   const withAlarm = r.items.filter((i) => i.alarmAt);
   $('#btnSendItems').disabled = !withAlarm.length; $('#btnICS').disabled = !withAlarm.length;
   log('brain found', r.items.length, 'items,', withAlarm.length, 'with alarms');
@@ -261,6 +261,21 @@ function openShortcut(items) {
 $('#btnTestRem').onclick = () => {
   const when = new Date(Date.now() + 2 * 60000);
   openShortcut([{ title: 'Voice Memory test', notifText: 'Voice Memory test: it worked', alarmAt: when, when }]);
+};
+// test: one reminder for tomorrow 9:00 am (checks that the date is respected, not just the time of day)
+$('#btnTestTomorrow').onclick = () => {
+  const d = new Date(); d.setDate(d.getDate() + 1); d.setHours(9, 0, 0, 0);
+  openShortcut([{ title: 'Voice Memory test', notifText: 'Voice Memory test: tomorrow 9am', alarmAt: d, when: d }]);
+};
+// test: three reminders in one go (2 min, 3 min, tomorrow 9:00 am)
+$('#btnTestThree').onclick = () => {
+  const a = new Date(Date.now() + 2 * 60000), b = new Date(Date.now() + 3 * 60000);
+  const c = new Date(); c.setDate(c.getDate() + 1); c.setHours(9, 0, 0, 0);
+  openShortcut([
+    { title: 't1', notifText: 'Voice Memory test one of three', alarmAt: a, when: a },
+    { title: 't2', notifText: 'Voice Memory test two of three', alarmAt: b, when: b },
+    { title: 't3', notifText: 'Voice Memory test three of three, tomorrow 9am', alarmAt: c, when: c },
+  ]);
 };
 $('#btnSendItems').onclick = () => openShortcut(lastItems);
 $('#btnICS').onclick = () => {

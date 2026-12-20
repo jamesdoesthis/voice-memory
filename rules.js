@@ -263,8 +263,12 @@ export function extract(text, now = new Date()) {
     const isPast = PAST.test(lower) && !hasCue;
     if ((!hasCue && !when.found) || isPast) { chat.push(clause); continue; }
     if (!hasCue && when.found && !/\b(coming|arriv|visit|dinner|lunch|meeting|appointment|booking|party|birthday|flight|game|class|pick|drop|call|interview|dentist|doctor|due|deadline|guests?|be at|be there|leave|meet|arrive|start|finish)\b/.test(lower)) { chat.push(clause); continue; }
+    // a clause that starts like a question or a half-finished thought ("where I need to...") is chat, never a to-do
+    if (!when.found && /^(?:where|when|what|how|why|who|which)\b/i.test(clause.replace(FILLER_START, ''))) { chat.push(clause); continue; }
     const title = cleanTitle(clause, when.spans);
     if (!title || title.length < 3) { chat.push(clause); continue; }
+    // "let's try this one", "okay let's test it": talking about the app itself, not a to-do
+    if (!when.found && /^(?:try|test|check|see|do|start|begin|go|look)(?:\s+(?:this|that|it|one|these|those|here|now|again|first|out))+$/i.test(title)) { chat.push(clause); continue; }
     let category = 'Tasks'; let kind = hasCue ? 'task' : 'event';
     for (const [name, re] of CATS) { if (re.test(lower)) { category = name; break; } }
     if (category === 'Ideas & Plans') kind = 'idea'; if (category === 'Important Notes') kind = 'note';
