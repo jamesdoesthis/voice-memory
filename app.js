@@ -25,6 +25,7 @@ function netChip() { chipNet.textContent = navigator.onLine ? 'Online' : 'Offlin
 netChip(); addEventListener('online', netChip); addEventListener('offline', netChip);
 chip('wake lock: ' + ('wakeLock' in navigator ? 'yes' : 'no'), 'wakeLock' in navigator ? 'good' : 'warn');
 chip('worklet: ' + (window.AudioWorklet ? 'yes' : 'no'), window.AudioWorklet ? 'good' : 'warn');
+chip('update 2', 'good'); // if this chip is missing at the top of the page, the phone is still running an older app.js
 if (STUB) chip('TEST MODE', 'warn');
 
 log('UA:', navigator.userAgent);
