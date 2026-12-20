@@ -33,6 +33,9 @@ button:disabled{opacity:.4}
 select,textarea{background:var(--card2);border:1px solid var(--line);border-radius:14px;padding:11px 12px;width:100%}
 textarea{min-height:110px;resize:vertical;line-height:1.4}
 .note{color:var(--muted);font-size:13px;margin:8px 0 0}
+.said{background:var(--card2);border:1px solid var(--line);border-radius:16px;padding:14px 16px;margin:12px 0 4px;font-size:17px;line-height:1.5;min-height:56px;white-space:pre-wrap}
+.said.empty{color:var(--muted);font-size:15px}
+.said .live{color:var(--accent)}
 .bar{height:8px;border-radius:99px;background:var(--card2);overflow:hidden;margin:12px 0 6px}
 .bar>i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--accent),#8b7bff);transition:width .2s}
 .status{font-size:14px;margin:6px 0 0}
@@ -101,6 +104,12 @@ code{background:var(--card2);padding:1px 6px;border-radius:6px;font-size:12.5px}
     <div class="meter"><i id="meter"></i></div>
   </div>
   <label class="row" style="margin:6px 0;flex-wrap:nowrap;font-size:15px"><input type="checkbox" id="wakeToggle" checked style="width:22px;height:22px;flex:none;margin:0"> <span>Keep the screen awake while recording</span></label>
+  <div id="said" class="said empty" aria-live="polite">Your words will show up here as one running paragraph.</div>
+  <div class="row" style="margin-top:8px">
+    <button id="btnCopyT" disabled>Copy transcript</button>
+    <button id="btnToBrain" disabled>Find to-dos from this</button>
+  </div>
+  <details style="margin-top:10px"><summary>Technical details (pieces, speed, levels)</summary>
   <div class="stats">
     <div class="stat"><b id="sSpeed">–</b><span>Speed (lower is faster; 1.0× = same as real time)</span></div>
     <div class="stat"><b id="sAudio">–</b><span>Mic audio received / time passed</span></div>
@@ -110,10 +119,7 @@ code{background:var(--card2);padding:1px 6px;border-radius:6px;font-size:12.5px}
     <div class="stat"><b id="sLevels">–</b><span>Loudest · room noise · speech trigger (x1000)</span></div>
   </div>
   <div id="segs"></div>
-  <div class="row" style="margin-top:8px">
-    <button id="btnCopyT" disabled>Copy transcript</button>
-    <button id="btnToBrain" disabled>Find to-dos from this</button>
-  </div>
+  </details>
 </section>
 
 <section class="card" id="cBrain">

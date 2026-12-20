@@ -53,7 +53,7 @@ function netChip() { chipNet.textContent = navigator.onLine ? 'Online' : 'Offlin
 netChip(); addEventListener('online', netChip); addEventListener('offline', netChip);
 chip('wake lock: ' + ('wakeLock' in navigator ? 'yes' : 'no'), 'wakeLock' in navigator ? 'good' : 'warn');
 chip('worklet: ' + (window.AudioWorklet ? 'yes' : 'no'), window.AudioWorklet ? 'good' : 'warn');
-chip('update 11', 'good'); // if this chip is missing at the top of the page, the phone is still running an older app.js
+chip('update 12', 'good'); // if this chip is missing at the top of the page, the phone is still running an older app.js
 if (STUB) chip('TEST MODE', 'warn');
 
 log('UA:', navigator.userAgent);
@@ -265,7 +265,7 @@ async function startRec() {
   tr.onended = () => log('MIC TRACK ENDED at', ((performance.now() - tStart) / 1000).toFixed(0), 's'); tr.onmute = () => log('mic muted by iOS'); tr.onunmute = () => log('mic unmuted');
   if ($('#wakeToggle').checked) await getWake();
   $('#recBtn').classList.add('on'); $('#recBtn').textContent = 'Stop'; $('#segs').innerHTML = ''; $('#btnCopyT').disabled = true; $('#btnToBrain').disabled = true;
-  transcript.length = 0; segSpeech.clear(); doneCount = 0; audioSecsDone = 0; computeMsDone = 0; segEls.clear();
+  transcript.length = 0; segSpeech.clear(); doneCount = 0; audioSecsDone = 0; computeMsDone = 0; segEls.clear(); renderSaid();
   tick = setInterval(() => { refreshStats(); levelLog(); }, 250); lastLvl = performance.now(); log('recording started');
 }
 function stopTracks() { try { stream && stream.getTracks().forEach((t) => t.stop()); } catch (e) {} stream = null; }
@@ -276,7 +276,7 @@ async function stopRec() {
   stopTracks(); try { await ctx.close(); } catch (e) {} releaseWake();
   clearInterval(tick); refreshStats(); $('#recBtn').classList.remove('on'); $('#recBtn').textContent = 'Record';
   const secs = (performance.now() - tStart) / 1000; log('recording stopped after', secs.toFixed(0), 's; mic delivered', (captured / ctx.sampleRate).toFixed(0), 's of audio');
-  if (inflight === 0) finishUp();
+  renderSaid(); if (inflight === 0) finishUp();
 }
 async function getWake() { try { if ('wakeLock' in navigator) { wake = await navigator.wakeLock.request('screen'); log('screen-awake lock on'); wake.addEventListener('release', () => log('screen-awake lock released')); } } catch (e) { log('screen-awake lock refused:', e.name); } }
 function releaseWake() { try { wake && wake.release(); } catch (e) {} wake = null; }
@@ -292,7 +292,15 @@ function submit(audio, speechSecs) {
   const el = document.createElement('div'); el.className = 'seg pending'; el.innerHTML = '<span>Listening…</span><small></small>';
   el.querySelector('small').textContent = speechSecs.toFixed(1) + ' s of speech'; $('#segs').appendChild(el); segEls.set(id, el); segAudioSecs.set(id, audio.length / 16000); segSpeech.set(id, speechSecs);
   const secsSent = audio.length / 16000;
-  worker.postMessage({ type: 'transcribe', id, audio }, [audio.buffer]); log('piece', id, 'sent:', secsSent.toFixed(1), 's of audio');
+  renderSaid(); worker.postMessage({ type: 'transcribe', id, audio }, [audio.buffer]); log('piece', id, 'sent:', secsSent.toFixed(1), 's of audio');
+}
+function renderSaid() { // one running paragraph, however the recorder cut the audio
+  const el = $('#said'); if (!el) return;
+  const txt = joinPieces(transcript); el.textContent = '';
+  if (txt) el.appendChild(document.createTextNode(txt));
+  if (inflight > 0) { const l = document.createElement('span'); l.className = 'live'; l.textContent = (txt ? ' ' : '') + '…'; el.appendChild(l); }
+  el.classList.toggle('empty', !txt && inflight === 0);
+  if (!txt && inflight === 0) el.textContent = recording ? 'Listening… your words will appear here as you pause.' : 'Your words will show up here as one running paragraph.';
 }
 const NOISE = /^\s*[\[(].*[\])]\s*$/;
 const JUNK = /^\W*(?:thank you(?: so much| very much)?|thanks(?: for watching)?|you|bye(?:-bye)?|so|oh|uh|um|hmm+|mm+|yeah|yes|okay|ok)\W*$/i; // what Whisper makes up from a cough or a clunk
@@ -306,9 +314,9 @@ function onResult(m) {
   if (el) { el.classList.remove('pending'); el.firstChild.textContent = text || '(no speech recognised)'; el.querySelector('small').textContent = secs.toFixed(1) + ' s of audio took ' + (m.ms / 1000).toFixed(1) + ' s to transcribe'; }
   if (text) { transcript.push(text); saveSessSoon(); }
   log('piece', m.id, 'done:', (m.ms / 1000).toFixed(1), 's for', secs.toFixed(1), 's audio →', JSON.stringify(text.slice(0, 80)));
-  refreshStats(); if (!recording && inflight === 0) finishUp();
+  renderSaid(); refreshStats(); if (!recording && inflight === 0) finishUp();
 }
-function segError(id, msg) { inflight = Math.max(0, inflight - 1); const el = segEls.get(id); if (el) { el.classList.remove('pending'); el.firstChild.textContent = 'This piece failed: ' + msg; } refreshStats(); if (!recording && inflight === 0) finishUp(); }
+function segError(id, msg) { inflight = Math.max(0, inflight - 1); const el = segEls.get(id); if (el) { el.classList.remove('pending'); el.firstChild.textContent = 'This piece failed: ' + msg; } renderSaid(); refreshStats(); if (!recording && inflight === 0) finishUp(); }
 function finishUp() { working(''); saveSessSoon(); $('#btnCopyT').disabled = !transcript.length; $('#btnToBrain').disabled = !transcript.length; log('ALL DONE. Overall speed', audioSecsDone ? (computeMsDone / 1000 / audioSecsDone).toFixed(2) + '× real time' : 'n/a'); }
 $('#btnCopyT').onclick = async () => { try { await navigator.clipboard.writeText(joinPieces(transcript)); log('transcript copied'); } catch (e) { log('copy failed', e.message); } };
 $('#btnToBrain').onclick = () => { $('#brainText').value = joinPieces(transcript); $('#cBrain').scrollIntoView({ behavior: 'smooth' }); runBrain(); };
@@ -390,13 +398,13 @@ function restoreSess() {
   if (!o || Date.now() - o.t > 6 * 3600000 || !((o.cards || []).length || (o.transcript || []).length || String(o.brain || '').trim())) return false;
   transcript.push(...(o.transcript || [])); $('#brainText').value = o.brain || ''; chatBits = o.chat || [];
   cards = (o.cards || []).map((x) => ({ ...x, when: x.when ? new Date(x.when) : null, alarmAt: x.alarmAt ? new Date(x.alarmAt) : null, removed: false }));
-  $('#btnCopyT').disabled = !transcript.length; $('#btnToBrain').disabled = !transcript.length;
+  $('#btnCopyT').disabled = !transcript.length; $('#btnToBrain').disabled = !transcript.length; renderSaid();
   renderCards();
   const mins = Math.max(1, Math.round((Date.now() - o.t) / 60000));
   const p = document.createElement('p'); p.className = 'note'; p.id = 'restoredNote';
   p.textContent = 'Your last work is back (saved ' + (mins < 90 ? mins + ' min' : Math.round(mins / 60) + ' h') + ' ago). ';
   const b = document.createElement('button'); b.id = 'btnClearSess'; b.textContent = 'Clear it'; b.style.cssText = 'padding:4px 10px;font-size:13px';
-  b.onclick = () => { transcript.length = 0; $('#brainText').value = ''; cards = []; chatBits = []; lsSet('vm.sess', ''); renderCards(); p.remove(); $('#btnCopyT').disabled = true; $('#btnToBrain').disabled = true; };
+  b.onclick = () => { transcript.length = 0; $('#brainText').value = ''; cards = []; chatBits = []; lsSet('vm.sess', ''); renderCards(); renderSaid(); p.remove(); $('#btnCopyT').disabled = true; $('#btnToBrain').disabled = true; };
   p.appendChild(b); $('#brainOut').parentNode.insertBefore(p, $('#brainOut'));
   log('restored the last session:', transcript.length, 'pieces,', cards.length, 'cards');
   return true;
@@ -453,4 +461,4 @@ $('#btnICS').onclick = () => {
 
 $('#btnCopyLog').onclick = async () => { try { await navigator.clipboard.writeText(logEl.textContent); log('log copied'); } catch (e) { log('copy failed:', e.message); } };
 if (!restoreSess()) runBrain(true);
-window.__vm = { extract, get ready() { return modelReady; }, get transcript() { return transcript; }, get inflight() { return inflight; }, get items() { return visible(); } };
+window.__vm = { extract, renderSaid, get ready() { return modelReady; }, get transcript() { return transcript; }, get inflight() { return inflight; }, get items() { return visible(); } };
