@@ -53,6 +53,7 @@ textarea{min-height:110px;resize:vertical;line-height:1.4}
 .seg.pending{opacity:.6;border-left-color:var(--warn)}
 .item{background:var(--card2);border:1px solid var(--line);border-radius:14px;padding:12px;margin:10px 0}
 .item h3{margin:0 0 4px;font-size:17px}
+input[type=time]{font:inherit;font-size:18px;color:var(--text);background:var(--card2);border:1px solid var(--line);border-radius:12px;padding:8px 12px;color-scheme:dark}
 .tag{display:inline-block;font-size:11px;padding:2px 8px;border-radius:99px;border:1px solid var(--line);color:var(--muted);margin:0 6px 4px 0}
 .tag.t-confirm{color:var(--warn);border-color:rgba(255,181,74,.4)}
 .tag.t-ok{color:var(--good);border-color:rgba(55,211,154,.4)}
@@ -102,13 +103,13 @@ code{background:var(--card2);padding:1px 6px;border-radius:6px;font-size:12.5px}
   <div id="segs"></div>
   <div class="row" style="margin-top:8px">
     <button id="btnCopyT" disabled>Copy transcript</button>
-    <button id="btnToBrain" disabled>Use it in test 3</button>
+    <button id="btnToBrain" disabled>Find to-dos from this</button>
   </div>
 </section>
 
 <section class="card" id="cBrain">
   <h2>3 · Finding to-dos and times</h2>
-  <textarea id="brainText" aria-label="Text to analyse">We should probably move the car around 12:30 because the guests are coming, and don't forget we need to pick up groceries later. Maybe we should also call the electrician tomorrow.</textarea>
+  <textarea id="brainText" aria-label="Text to analyse" placeholder="Record something in step 2 and tap &quot;Find to-dos from this&quot;. Or type or paste a few sentences here."></textarea>
   <div class="row" style="margin-top:10px"><button id="btnBrain" class="primary">Find the to-dos</button></div>
   <div id="brainOut"></div>
 </section>
@@ -116,20 +117,25 @@ code{background:var(--card2);padding:1px 6px;border-radius:6px;font-size:12.5px}
 <section class="card" id="cRem">
   <h2>4 · Real alarms (Apple Reminders)</h2>
   <div class="row">
-    <button id="btnTestRem" class="primary">Test reminder in 2 minutes</button>
-    <button id="btnSendItems" disabled>Send the found items</button>
+    <button id="btnSendItems" class="primary" disabled>Send the found items</button>
+    <button id="btnForgetSent">Forget what was sent</button>
   </div>
-  <details><summary>More tests</summary>
-    <div class="row" style="margin:8px 0"><button id="btnTestTomorrow">Test reminder for tomorrow 9:00 am</button></div>
-    <div class="row" style="margin:8px 0"><button id="btnTestThree">Test 3 reminders at once</button></div>
-    <p class="note">The 3-reminder test needs the "Voice Memory Add" helper shortcut from the guide.</p>
-  </details>
+  <p id="sentNote" class="note"></p>
   <div id="remLink" class="note"></div>
   <details><summary>Backup way: calendar file (experimental)</summary>
     <div class="row"><button id="btnICS" disabled>Make calendar file</button></div>
     <p class="note">Needs no shortcut. Might not open from a Home Screen app.</p>
   </details>
-  <p class="note">This needs the "Voice Memory Add" shortcut from the setup guide.</p>
+  <p class="note">This needs the "Voice Memory Add" shortcut from the setup guide. Each reminder is sent only once: if you tap the button again, the ones already sent are skipped. Tap "Forget what was sent" only if you want to send them again.</p>
+</section>
+
+<section class="card" id="cSet">
+  <h2>5 · My settings</h2>
+  <label class="note" for="bedtime" style="display:block;margin:0 0 6px">My usual bedtime. A to-do that says "before bed" gets a reminder 15 minutes earlier.</label>
+  <div class="row"><input type="time" id="bedtime" value="23:00" aria-label="My usual bedtime" style="width:auto"></div>
+  <label class="note" for="words" style="display:block;margin:14px 0 6px">My words. One per line. Write the word the way you want it spelled, and after an equals sign, the wrong ways the app often hears it. Short words only match exactly; long names also match when a letter or two is off.</label>
+  <textarea id="words" aria-label="My words" style="min-height:110px"></textarea>
+  <div class="row" style="margin-top:8px"><button id="btnSaveWords">Save my words</button><span id="wordsNote" class="note" style="margin:0"></span></div>
 </section>
 
 <section class="card" id="cPriv">

@@ -9,6 +9,9 @@ const NUMW = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, 
 const NUM_RE = '(?:\\d{1,2}|a|an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|forty[ -]five|forty|sixty)';
 
 const LEAD_MIN = 5; // alarm this many minutes before an exact time
+// The person's own settings (the page fills these in from what they saved on the phone)
+export const SETTINGS = { bedtime: { h: 23, m: 0 }, bedLead: 15 }; // "before bed" = this many minutes before bedtime
+export function setBedtime(h, m) { if (Number.isInteger(h) && Number.isInteger(m) && h >= 0 && h < 24 && m >= 0 && m < 60) SETTINGS.bedtime = { h, m }; }
 
 function num(s) {
   s = String(s).toLowerCase().trim();
@@ -122,7 +125,7 @@ export function parseWhen(text, now = new Date()) {
       [/\bafter work\b/, 'after work', 17, 30],
       [/\bbefore work\b/, 'before work', 7, 0],
       [/\bend of (?:the )?day\b|\beod\b/, 'end of day', 16, 30],
-      [/\bbefore (?:going to )?(?:bed|sleep)\b|\bbed ?time\b/, 'bedtime', 21, 30],
+      [/\bbefore (?:going to )?(?:bed|sleep)\b|\bbed ?time\b/, 'bedtime', SETTINGS.bedtime.h, SETTINGS.bedtime.m],
     ];
     for (const [re, name, h, mi] of P) { const mm = t.match(re); if (mm) { take(mm); part = { name, h, m: mi }; break; } }
   }
@@ -166,6 +169,13 @@ export function parseWhen(text, now = new Date()) {
     }
     if (dayConf === 'confirm') confidence = 'confirm';
     precision = 'exact'; return finish(when, precision, confidence, LEAD_MIN);
+  }
+  if (part && part.name === 'bedtime') { // the person's own bedtime: not a guess, so no "please check" flag
+    const d = day || startOfDay(now);
+    when = at(d, part.h, part.m);
+    if (!day && when.getTime() - SETTINGS.bedLead * 60000 < now.getTime()) when = addDays(when, 1);
+    reasons.push('before bed: ' + SETTINGS.bedLead + ' minutes before your ' + fmtClock(when) + ' bedtime');
+    return finish(when, 'exact', 'high', SETTINGS.bedLead);
   }
   if (part) {
     let d = day || startOfDay(now);
@@ -333,4 +343,46 @@ export function buildICS(items) {
     'BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:' + i.title.replace(/[,;\\]/g, ' '),
     'TRIGGER;RELATED=START:-PT' + Math.max(0, Math.round(((i.when || i.alarmAt) - i.alarmAt) / 60000)) + 'M', 'END:VALARM', 'END:VEVENT'].join('\r\n'));
   return ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Voice Memory//Step0//EN', 'CALSCALE:GREGORIAN', ...ev, 'END:VCALENDAR'].join('\r\n');
+}
+
+
+// ---------- my own words ----------
+// One entry per line:  Path of Exile = path of exhale, pass of exile      (the part after "=" is optional: things it is often heard as)
+// Short words only get exact "heard as" matches (so "Mama" never turns into "Nana"); long names are also matched when a letter or two is off.
+export function parseWordList(text) {
+  return String(text || '').split(/\n/).map(l => l.trim()).filter(Boolean).map(l => {
+    const [canon, rest] = l.split('='); return { canon: canon.trim(), alias: (rest || '').split(',').map(a => a.trim()).filter(Boolean) };
+  }).filter(e => e.canon);
+}
+function lettersOnly(w) { return w.toLowerCase().replace(/[^a-z0-9]/g, ''); }
+function editDistance(a, b) {
+  const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
+  for (let j = 1; j <= b.length; j++) d[0][j] = j;
+  for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+  return d[a.length][b.length];
+}
+export function fixWords(text, entries) {
+  if (!text || !entries || !entries.length) return { text, changes: [] };
+  const changes = []; let out = text;
+  for (const e of entries) {
+    const targets = [e.canon, ...e.alias].map(lettersOnly); const canonKey = lettersOnly(e.canon);
+    const fuzzy = canonKey.length >= 8 ? (canonKey.length >= 11 ? 2 : 1) : 0;
+    const cw = e.canon.split(/\s+/).length;
+    const sizes = [...new Set([cw - 1, cw, cw + 1, ...e.alias.map(a => a.split(/\s+/).length)].filter(k => k >= 1))].sort((x, y) => x - y);
+    const wordRe = /[A-Za-z0-9'’]+/g; const words = []; let m;
+    while ((m = wordRe.exec(out))) words.push({ a: m.index, b: m.index + m[0].length });
+    const hits = [];
+    for (let i = 0; i < words.length; i++) {
+      let best = null;
+      for (const k of sizes) {
+        if (i + k > words.length) continue;
+        const raw = out.slice(words[i].a, words[i + k - 1].b); const key = lettersOnly(raw);
+        let dist = targets.includes(key) ? 0 : (fuzzy && Math.abs(key.length - canonKey.length) <= fuzzy ? editDistance(key, canonKey) : 99);
+        if (dist <= (targets.includes(key) ? 0 : fuzzy) && (!best || dist < best.dist)) best = { k, raw, dist };
+      }
+      if (best) { hits.push({ a: words[i].a, b: words[i + best.k - 1].b, raw: best.raw }); i += best.k - 1; }
+    }
+    for (const h of hits.reverse()) { if (h.raw !== e.canon) { out = out.slice(0, h.a) + e.canon + out.slice(h.b); changes.push(h.raw + ' → ' + e.canon); } }
+  }
+  return { text: out, changes };
 }
