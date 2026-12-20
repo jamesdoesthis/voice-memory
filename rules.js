@@ -24,23 +24,29 @@ function mer(s) { return /^p/i.test(s) ? 'pm' : /^a/i.test(s) ? 'am' : null; }
 // ---------- time understanding ----------
 // Returns { found, spans, when, precision, confidence, alarmAt, reasons }
 export function parseWhen(text, now = new Date()) {
-  const t = text.toLowerCase();
+  let t = text.toLowerCase();
   const spans = [];
   const reasons = [];
   const take = (m, extra = 0) => { spans.push([m.index, m.index + m[0].length]); return m; };
   let m;
 
-  // 1. relative durations: "in two hours", "in 30 minutes", "in half an hour"
-  let relMs = null;
-  if ((m = t.match(/\bin\s+half an hour\b/))) { take(m); relMs = 30 * 60000; }
-  else if ((m = t.match(/\bin\s+(a couple of|a few|couple of|few)\s+(minutes?|mins?|hours?|hrs?|days?)\b/))) {
+  // 1. relative durations: "in two hours", "in about 15 minutes", "in the next half an hour"
+  const IN = '\\bin\\s+(?:(?:about|around|roughly|approximately|another|maybe|just|like|only|the next|next)\\s+)*';
+  let relMs = null; let unitMissing = false;
+  if ((m = t.match(new RegExp(IN + '(?:an?|one)\\s+hour\\s+and\\s+a\\s+half\\b')))) { take(m); relMs = 90 * 60000; }
+  else if ((m = t.match(new RegExp(IN + 'half an hour\\b')))) { take(m); relMs = 30 * 60000; }
+  else if ((m = t.match(new RegExp(IN + '(a couple of|a few|couple of|few)\\s+(minutes?|mins?|hours?|hrs?|days?)\\b')))) {
     take(m); const n = /couple/.test(m[1]) ? 2 : 3; const unit = m[2][0];
     relMs = n * (unit === 'm' ? 60000 : unit === 'h' ? 3600000 : 86400000); reasons.push('approximate: "' + m[0] + '"');
-  } else if ((m = t.match(new RegExp('\\bin\\s+(' + NUM_RE + ')\\s*(minutes?|mins?|hours?|hrs?|days?|weeks?)\\b')))) {
+  } else if ((m = t.match(new RegExp(IN + '(' + NUM_RE + ')\\s*(minutes?|mins?|hours?|hrs?|days?|weeks?)\\b')))) {
     const n = num(m[1]); if (n) {
       take(m); const u = m[2][0] === 'm' ? 60000 : m[2][0] === 'h' ? 3600000 : m[2][0] === 'd' ? 86400000 : 604800000;
       relMs = n * u;
     }
+  } else if ((m = t.match(new RegExp(IN + '(\\d{1,2})\\b(?!\\s*(?:am|pm|a\\.m|p\\.m|o\\W?clock|[:.]\\d|%|st\\b|nd\\b|rd\\b|th\\b|minutes?|mins?|hours?|hrs?|days?|weeks?|months?|years?|kg|km|people|dollars|bucks|of\\b))')))) {
+    // "in about 10" and then nothing: the unit (minutes? hours?) was not heard. Never guess a clock time from it.
+    take(m); unitMissing = true; reasons.push('"' + m[0].trim() + '": minutes or hours? The unit was not heard');
+    t = t.slice(0, m.index) + ' '.repeat(m[0].length) + t.slice(m.index + m[0].length);
   }
 
   // 2. day words
@@ -115,8 +121,8 @@ export function parseWhen(text, now = new Date()) {
     for (const [re, name, h, mi] of P) { const mm = t.match(re); if (mm) { take(mm); part = { name, h, m: mi }; break; } }
   }
   // "tonight" / "later today" also imply a day; part-of-day words that name an evening imply pm
-  let vague = false;
-  if (relMs === null && !clock && !part && !day) {
+  let vague = unitMissing;
+  if (relMs === null && !clock && !part && !day && !vague) {
     if ((m = t.match(/\blater\b|\bsoon\b|\bin a bit\b|\bshortly\b/))) { take(m); vague = true; reasons.push('vague: "' + m[0] + '" has no real time'); }
   }
 
@@ -187,11 +193,11 @@ export function fmtWhen(d, now = new Date()) {
 const TASK_CUE = [
   /\b(need|needs|needed)\s+to\b/, /\b(have|has|got)\s+to\b/, /\bgotta\b/, /\bmust\b/, /\bshould\b/, /\bought to\b/, /\bsupposed to\b/,
   /\b(don'?t|do not) forget\b/, /\bremember to\b/, /\bremind me\b/, /\bmake sure\b/, /\blet'?s\b/, /\bwe could\b/, /\bwant to\b|\bwanna\b/,
-  /\b(going to|gonna)\b/, /\bwe'?ll\b|\bi'?ll\b/, /\b(can|could|will) you\b/, /\bplease\b/, /\bbetter\b/,
+  /\b(going to|gonna)\b/, /\bwe'?ll\b|\bi'?ll\b/, /\b(?:we|i) will\b/, /\b(can|could|will) you\b/, /\bplease\b/, /\bbetter\b/,
   /^(?:and |also |oh |so |then |maybe |ok |okay )*(call|ring|phone|email|text|message|pay|book|buy|get|fix|move|clean|bring|take|send|check|order|cancel|renew|ask|organi[sz]e|schedule|pick|drop|collect|return|water|feed|wash|pack|charge|print|post|submit|sign|reply|follow|arrange|confirm|change|replace|sort|find|grab|lock|put|set|prepare|cook|bake|tidy|empty|mow|vacuum|stop|be|meet|leave|arrive|go|head|come|walk|drive|visit|see|wait|start|finish|do|have|keep|let|use|try|look|read|watch|write|plan|talk|speak)\b/,
 ];
 const PAST = /\b(yesterday|last (?:night|week|month|year)|ago|was|were|went|had|did|already)\b/;
-const FILLER_START = /^(?:(?:and|so|well|okay|ok|also|oh|um|uh|like|maybe|perhaps|probably|actually|just|yeah|yep|right|then|but|plus|anyway|by the way|oh and)\s*,?\s+)+/i;
+const FILLER_START = /^(?:(?:and|so|well|okay|ok|also|oh|um|uh|like|maybe|perhaps|probably|actually|just|yeah|yep|right|then|but|plus|anyway|by the way|oh and|i think|i guess|i suppose|i reckon|i believe|i feel like|i was thinking|we think|we should probably|i should probably)\s*,?\s+)+/i;
 const CUE_STRIP = [
   /\b(?:don'?t|do not)\s+forget\s+(?:to\s+|that\s+)?(?:(?:we|i|you)\s+)?(?:(?:need|have|got|should|must)\s+to\s+)?/i,
   /\bremember\s+(?:to|that)\s+/i, /\bremind me\s+(?:to\s+)?/i, /\bmake sure\s+(?:(?:we|i|you)\s+)?(?:to\s+)?/i,
@@ -216,8 +222,16 @@ function refine(clause) {
   return [clause];
 }
 
+// "6pm. I'm sorry, 6am"  →  "6am"      "on Thursday, no wait, Friday"  →  "Friday"
+const CLK = '(?:\\d{1,2}[:.]\\d{2}\\s*(?:a\\.?m\\.?|p\\.?m\\.?)?|\\d{1,2}\\s*(?:a\\.?m\\.?|p\\.?m\\.?)(?![a-z])|noon|midnight)';
+const DAYW = '(?:today|tonight|tomorrow|monday|tuesday|wednesday|thursday|friday|saturday|sunday)';
+const SORRY = '[\\s,.;]*(?:(?:no|oh|um|uh)[,\\s]+)*(?:i\'?m sorry|sorry|i mean|i meant|no wait|wait no|no no|actually|make that|correction|scratch that)[,\\s]+(?:(?:at|on|around|it\'s|its)\\s+)?';
+export function applyCorrections(text) {
+  return text.replace(new RegExp('(' + CLK + ')' + SORRY + '(' + CLK + ')', 'gi'), '$2').replace(new RegExp('(' + DAYW + ')' + SORRY + '(' + DAYW + ')', 'gi'), '$2');
+}
 function splitClauses(text) {
   const out = [];
+  text = applyCorrections(text.replace(/([^.!?\s])[ \t]*\n+[ \t]*/g, '$1. '));  // a new line = a new thought
   const sentences = text.replace(/\s+/g, ' ').trim().split(/(?<=[.!?])\s+/);
   for (const s of sentences) {
     const lead = "(?=(?:(?:i|we|you)\\s+(?:need|have|has|should|must|gotta|got|want|will|'ll|could|can)\\b|(?:don'?t|do not)\\s+forget|remember|remind|please|let'?s|maybe|call|pick|buy|book|pay|fix|make|take|bring|send|check|order|cancel|renew|ask|clean|move|get)\\b)";
@@ -236,6 +250,7 @@ function cleanTitle(clause, spans) {
     let start = a; const before = s.slice(0, a).match(/\b(?:at|around|about|by|before|after|on|in|for|until|till|this|next)\s*$/i); if (before) start = a - before[0].length;
     s = s.slice(0, start) + ' ' + s.slice(b);
   }
+  s = s.replace(/\b(?:early |late )?(?:in the|this) (?:morning|afternoon|evening)\b/gi, ' ');
   s = s.replace(/\bbecause\b.*$/i, '').replace(/\b(?:since|so that|cos|'cause)\b.*$/i, '');
   s = s.replace(FILLER_START, '');
   for (const re of CUE_STRIP) s = s.replace(re, '');
@@ -262,7 +277,7 @@ export function extract(text, now = new Date()) {
     const hasCue = TASK_CUE.some(re => re.test(lower));
     const isPast = PAST.test(lower) && !hasCue;
     if ((!hasCue && !when.found) || isPast) { chat.push(clause); continue; }
-    if (!hasCue && when.found && !/\b(coming|arriv|visit|dinner|lunch|meeting|appointment|booking|party|birthday|flight|game|class|pick|drop|call|interview|dentist|doctor|due|deadline|guests?|be at|be there|leave|meet|arrive|start|finish)\b/.test(lower)) { chat.push(clause); continue; }
+    if (!hasCue && when.found && !/\b(coming|arriv|visit|dinner|lunch|meeting|appointment|booking|party|birthday|flight|game|class|pick|drop|call|interview|dentist|doctor|due|deadline|guests?|be at|be there|leave|meet|arrive|start|finish|go|going|head|heading|fly|flying|drive|driving|travel|home|back|check ?in|check ?out|depart|return|land|stay)\b/.test(lower)) { chat.push(clause); continue; }
     // a clause that starts like a question or a half-finished thought ("where I need to...") is chat, never a to-do
     if (!when.found && /^(?:where|when|what|how|why|who|which)\b/i.test(clause.replace(FILLER_START, ''))) { chat.push(clause); continue; }
     const title = cleanTitle(clause, when.spans);

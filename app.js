@@ -25,7 +25,7 @@ function netChip() { chipNet.textContent = navigator.onLine ? 'Online' : 'Offlin
 netChip(); addEventListener('online', netChip); addEventListener('offline', netChip);
 chip('wake lock: ' + ('wakeLock' in navigator ? 'yes' : 'no'), 'wakeLock' in navigator ? 'good' : 'warn');
 chip('worklet: ' + (window.AudioWorklet ? 'yes' : 'no'), window.AudioWorklet ? 'good' : 'warn');
-chip('update 3', 'good'); // if this chip is missing at the top of the page, the phone is still running an older app.js
+chip('update 4', 'good'); // if this chip is missing at the top of the page, the phone is still running an older app.js
 if (STUB) chip('TEST MODE', 'warn');
 
 log('UA:', navigator.userAgent);
@@ -126,7 +126,7 @@ class Segmenter { // cuts the stream at pauses so words are not chopped in half
   constructor(onSeg) {
     this.onSeg = onSeg; this.rest = new Float32Array(0);
     this.hist = new Float32Array(250); this.hn = 0; this.hi = 0; this.tc = 0; this.minWarm = Infinity;
-    this.floor = 0.002; this.thr = 0.005; this.level = 0; this.hot = false;
+    this.floor = 0.002; this.thr = 0.005; this.lastLoud = -99; this.level = 0; this.hot = false;
     this.peak = 0; this.winPeak = 0; this.winSpeech = 0; this.speechTotal = 0;
     this.reset();
   }
@@ -142,24 +142,25 @@ class Segmenter { // cuts the stream at pauses so words are not chopped in half
     this.hist[this.hi] = rms; this.hi = (this.hi + 1) % 250; if (this.hn < 250) this.hn++;
     this.tc++;
     if (this.tc <= 12) { // first quarter-second: just listen to the room, do not decide anything yet
-      this.minWarm = Math.min(this.minWarm, rms); this.floor = Math.max(0.0005, this.minWarm); this.thr = Math.max(0.0035, this.floor * 2.5);
+      this.minWarm = Math.min(this.minWarm, rms); this.floor = Math.max(0.0005, this.minWarm); this.thr = Math.max(0.002, this.floor * 2.3);
     } else if (this.tc % 10 === 0 && this.hn >= 25) {
       const a = Array.from(this.hist.subarray(0, this.hn)).sort((p, q) => p - q);
       this.floor = Math.max(0.0005, a[Math.floor(a.length * 0.1)]);
-      this.thr = Math.max(0.0035, this.floor * 2.5);
+      this.thr = Math.max(0.002, this.floor * 2.3);
     }
-    // once speech has started, a slightly lower bar keeps the quiet tail of words together
-    const isSpeech = this.tc > 12 && (rms > this.thr || (this.had && this.silence < 10 && rms > this.thr * 0.6));
+    // quiet word endings ("...minutes") count as speech for a moment after a loud frame, so they are not chopped off
+    const loud = this.tc > 12 && rms > this.thr; if (loud) this.lastLoud = this.tc;
+    const isSpeech = loud || (this.tc - this.lastLoud <= 12 && rms > this.thr * 0.5);
     this.hot = isSpeech;
     this.frames.push(fr);
     if (isSpeech) { this.speech++; this.speechTotal++; this.winSpeech++; this.silence = 0; this.had = true; } else this.silence++;
     if (!this.had && this.frames.length > 15) this.frames.shift();
     const n = this.frames.length;
-    if (this.had && ((n >= 300 && this.silence >= 25) || n >= 1200)) this.flush();
+    if (this.had && ((n >= 500 && this.silence >= 25) || n >= 1250)) this.flush(); // pieces of 10-25 s: Whisper costs about the same for any length up to 30 s
   }
   flush() {
-    if (this.had && this.speech >= 8) {
-      let end = this.frames.length; if (this.silence > 15) end -= (this.silence - 15);
+    if (this.had && this.speech >= 12) {
+      let end = this.frames.length; if (this.silence > 20) end -= (this.silence - 20);
       const out = new Float32Array(end * FR); for (let k = 0; k < end; k++) out.set(this.frames[k], k * FR);
       this.onSeg(out, this.speech * 0.02);
     }
@@ -170,7 +171,7 @@ class Segmenter { // cuts the stream at pauses so words are not chopped in half
 // ---------- recording ----------
 let ctx, stream, node, sink, resampler, segmenter, wake = null;
 let recording = false, tStart = 0, captured = 0, segId = 0, inflight = 0, doneCount = 0, audioSecsDone = 0, computeMsDone = 0;
-const transcript = []; const segEls = new Map(); const segAudioSecs = new Map();
+const transcript = []; const segEls = new Map(); const segAudioSecs = new Map(); const segSpeech = new Map();
 
 function fmtT(s) { s = Math.floor(s); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); }
 let tick = null, lastLvl = 0;
@@ -216,7 +217,7 @@ async function startRec() {
   tr.onended = () => log('MIC TRACK ENDED at', ((performance.now() - tStart) / 1000).toFixed(0), 's'); tr.onmute = () => log('mic muted by iOS'); tr.onunmute = () => log('mic unmuted');
   if ($('#wakeToggle').checked) await getWake();
   $('#recBtn').classList.add('on'); $('#recBtn').textContent = 'Stop'; $('#segs').innerHTML = ''; $('#btnCopyT').disabled = true; $('#btnToBrain').disabled = true;
-  transcript.length = 0; doneCount = 0; audioSecsDone = 0; computeMsDone = 0; segEls.clear();
+  transcript.length = 0; segSpeech.clear(); doneCount = 0; audioSecsDone = 0; computeMsDone = 0; segEls.clear();
   tick = setInterval(() => { refreshStats(); levelLog(); }, 250); lastLvl = performance.now(); log('recording started');
 }
 function stopTracks() { try { stream && stream.getTracks().forEach((t) => t.stop()); } catch (e) {} stream = null; }
@@ -241,15 +242,17 @@ $('#recBtn').onclick = () => (recording ? stopRec() : startRec());
 function submit(audio, speechSecs) {
   const id = ++segId; inflight++;
   const el = document.createElement('div'); el.className = 'seg pending'; el.innerHTML = '<span>Listening…</span><small></small>';
-  el.querySelector('small').textContent = speechSecs.toFixed(1) + ' s of speech'; $('#segs').appendChild(el); segEls.set(id, el); segAudioSecs.set(id, audio.length / 16000);
+  el.querySelector('small').textContent = speechSecs.toFixed(1) + ' s of speech'; $('#segs').appendChild(el); segEls.set(id, el); segAudioSecs.set(id, audio.length / 16000); segSpeech.set(id, speechSecs);
   const secsSent = audio.length / 16000;
   worker.postMessage({ type: 'transcribe', id, audio }, [audio.buffer]); log('piece', id, 'sent:', secsSent.toFixed(1), 's of audio');
 }
 const NOISE = /^\s*[\[(].*[\])]\s*$/;
+const JUNK = /^\W*(?:thank you(?: so much| very much)?|thanks(?: for watching)?|you|bye(?:-bye)?|so|oh|uh|um|hmm+|mm+|yeah|yes|okay|ok)\W*$/i; // what Whisper makes up from a cough or a clunk
 function onResult(m) {
   inflight--; const secs = segAudioSecs.get(m.id) || 0; doneCount++; audioSecsDone += secs; computeMsDone += m.ms;
   let text = (m.text || '').replace(/\[[^\]]*\]|\([^)]*\)/g, ' ').replace(/\s+/g, ' ').trim();
   if (NOISE.test(m.text || '') || !text) text = '';
+  if (text && (segSpeech.get(m.id) || 0) < 2 && JUNK.test(text)) { log('piece', m.id, 'dropped (a short sound that was not speech):', JSON.stringify(text)); text = ''; }
   const el = segEls.get(m.id);
   if (el) { el.classList.remove('pending'); el.firstChild.textContent = text || '(no speech recognised)'; el.querySelector('small').textContent = secs.toFixed(1) + ' s of audio took ' + (m.ms / 1000).toFixed(1) + ' s to transcribe'; }
   if (text) transcript.push(text);
@@ -258,8 +261,8 @@ function onResult(m) {
 }
 function segError(id, msg) { inflight = Math.max(0, inflight - 1); const el = segEls.get(id); if (el) { el.classList.remove('pending'); el.firstChild.textContent = 'This piece failed: ' + msg; } refreshStats(); if (!recording && inflight === 0) finishUp(); }
 function finishUp() { $('#btnCopyT').disabled = !transcript.length; $('#btnToBrain').disabled = !transcript.length; log('ALL DONE. Overall speed', audioSecsDone ? (computeMsDone / 1000 / audioSecsDone).toFixed(2) + '× real time' : 'n/a'); }
-$('#btnCopyT').onclick = async () => { try { await navigator.clipboard.writeText(transcript.join(' ')); log('transcript copied'); } catch (e) { log('copy failed', e.message); } };
-$('#btnToBrain').onclick = () => { $('#brainText').value = transcript.join(' '); $('#cBrain').scrollIntoView({ behavior: 'smooth' }); runBrain(); };
+$('#btnCopyT').onclick = async () => { try { await navigator.clipboard.writeText(transcript.join('\n')); log('transcript copied'); } catch (e) { log('copy failed', e.message); } };
+$('#btnToBrain').onclick = () => { $('#brainText').value = transcript.join('\n'); $('#cBrain').scrollIntoView({ behavior: 'smooth' }); runBrain(); };
 
 // ---------- brain ----------
 let lastItems = [];
