@@ -24,7 +24,7 @@ async function load(m) {
     postMessage({ type: 'ready', loadMs: performance.now() - t0, stub: true });
     return;
   }
-  const T = await import('./lib/transformers.web.min.js');
+  const T = await import('./transformers.web.min.js');
   const { pipeline, env } = T;
   env.allowLocalModels = true;                                   // files hosted on your own site, if any
   env.localModelPath = new URL('./models/', self.location.href).href;
@@ -33,8 +33,8 @@ async function load(m) {
   env.backends.onnx.wasm.numThreads = 1;                         // GitHub Pages cannot enable multi-threading
   env.backends.onnx.wasm.proxy = false;
   env.backends.onnx.wasm.wasmPaths = {                           // our own copy, no outside CDN
-    mjs: new URL('./lib/ort-wasm-simd-threaded.mjs', self.location.href).href,
-    wasm: new URL('./lib/ort-wasm-simd-threaded.wasm', self.location.href).href,
+    mjs: new URL('./ort-wasm-simd-threaded.mjs', self.location.href).href,
+    wasm: new URL('./ort-wasm-simd-threaded.wasm', self.location.href).href,
   };
   asr = await pipeline('automatic-speech-recognition', m.model, {
     dtype: 'q8', device: 'wasm',
