@@ -5,6 +5,7 @@ const { extract, buildShortcutPayload, buildShortcutURL, buildICS, fmtWhen, isoL
 const realAlarm = (...a) => (typeof R.realAlarm === 'function' ? R.realAlarm(...a) : false);   // an old rules.js has none: then nothing is an alarm
 const joinPieces = R.joinPieces || ((p) => p.join(' '));
 const APP_VERSION = 14;
+const BUILD = '14d';   // shown in the technical log so we can tell exactly which files are on the phone
 
 const $ = (s, r = document) => r.querySelector(s);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
@@ -70,7 +71,7 @@ window.addEventListener('error', (e) => {
 window.addEventListener('unhandledrejection', (e) => log('PROMISE ERROR:', (e.reason && e.reason.message) || e.reason));
 
 const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
-log('version', APP_VERSION, '| UA:', navigator.userAgent);
+log('version', APP_VERSION, 'build', BUILD, '| UA:', navigator.userAgent);
 log('standalone:', standalone, '| isolated:', self.crossOriginIsolated, '| cores:', navigator.hardwareConcurrency, '| memory(GB, rough):', navigator.deviceMemory ?? 'n/a', '| wake lock:', 'wakeLock' in navigator, '| worklet:', !!window.AudioWorklet);
 if (!standalone && !STUB) notice('Tip: you are in a Safari tab. For the microphone to work best, open Voice Memory from its Home Screen icon.', 'warn', { id: 'tab' });
 if (navigator.storage && navigator.storage.estimate) navigator.storage.estimate().then((e) => log('storage: used', Math.round(e.usage / 1e6) + ' MB of about', Math.round(e.quota / 1e6) + ' MB'));
@@ -109,6 +110,7 @@ worker.onmessage = (e) => {
   else if (m.type === 'progress') onProgress(m.data);
   else if (m.type === 'ready') {
     modelReady = true; working(''); loadPct = 100; offerDownload = false;
+    { const sr = strikeRec(); if (sr && sr.what === 'load') lsSet('vm.strikes', ''); }   // it loaded this time, so an earlier loading hiccup is forgotten
     if ($('#modelSel').value !== TINY) lsSet('vm.baseoff', ''); showBaseOff();
     setLoad('ready', 'Ready: ' + ($('#modelSel').value === TINY ? 'Tiny' : 'Base') + ' model (loaded in ' + (m.loadMs / 1000).toFixed(1) + ' s)' + (m.stub ? ' [test mode]' : '')); log('model ready in', (m.loadMs / 1000).toFixed(1), 's');
     clearNotice('speech');
@@ -156,9 +158,18 @@ let offerDownload = false;   // after you pick a model by hand: if its file is n
 $('#modelSel').onchange = () => { lsSet('vm.model', $('#modelSel').value); offerDownload = true; loadModel(false); };
 let autoLoad = true;
 if (died) log('THE LAST SESSION ENDED WITHOUT FINISHING, while:', died.what, '| model:', died.model, '| starts in 3 min:', BOOTS);
-if (died && died.model && died.model !== TINY && (died.what === 'load' || BOOTS >= 2)) {
-  $('#modelSel').value = TINY; lsSet('vm.model', TINY); lsSet('vm.baseoff', String(Date.now()));
-  notice('The phone shut the app down while it was using the bigger Base speech model, so I switched back to the smaller Tiny one. You can switch back in Settings, Speech, with one tap.', 'warn');
+// two strikes: one odd restart can be anything (swiping the app away, locking the phone, an update). Only when the SAME bigger model dies twice in a row is it switched off.
+const strikeRec = () => { try { return JSON.parse(lsGet('vm.strikes', 'null')); } catch (e) { return null; } };
+let strikes = 0;
+if (died && died.model && died.model !== TINY) {
+  const prev = strikeRec();
+  strikes = (prev && prev.model === died.model && Date.now() - prev.t < 3600000 ? prev.n : 0) + 1;
+  lsSet('vm.strikes', JSON.stringify({ model: died.model, n: strikes, t: Date.now(), what: died.what }));
+  log('strike', strikes, 'of 2 for', died.model, '| it was', died.what);
+}
+if (strikes >= 2) {
+  $('#modelSel').value = TINY; lsSet('vm.model', TINY); lsSet('vm.baseoff', String(Date.now())); lsSet('vm.strikes', '');
+  notice('The phone shut the app down twice in a row while it was using the bigger Base speech model, so I switched back to the smaller Tiny one. You can switch back in Settings, Speech, with one tap.', 'warn');
 }
 if (BOOTS >= 3 && died) { // opened 3 times in 3 minutes AND the last start died in the middle of loading or working: that is a crash loop (reopening 3 times in a row after an update is normal)
   autoLoad = false;
@@ -357,6 +368,7 @@ function renderLive() { // one running paragraph, however the recorder cut the a
 const NOISE = /^\s*[\[(].*[\])]\s*$/;
 const JUNK = /^\W*(?:thank you(?: so much| very much)?|thanks(?: for watching)?|you|bye(?:-bye)?|so|oh|uh|um|hmm+|mm+|yeah|yes|okay|ok)\W*$/i; // what Whisper makes up from a cough or a clunk
 function onResult(m) {
+  lsSet('vm.strikes', '');   // speech worked: forget any earlier strike
   inflight = Math.max(0, inflight - 1); if (inflight === 0) working(''); const secs = segAudioSecs.get(m.id) || 0; doneCount++; audioSecsDone += secs; computeMsDone += m.ms;
   if (STUB && STUB_SAY.length) m = { ...m, text: STUB_SAY[(m.id - 1) % STUB_SAY.length] };
   let text = (m.text || '').replace(/\[[^\]]*\]|\([^)]*\)/g, ' ').replace(/\s+/g, ' ').trim();
@@ -654,7 +666,7 @@ $('#btnOpenRem').onclick = () => { log('trying to open Reminders directly'); loc
 $('#btnSend').onclick = onSend;
 // ---------- settings sheet ----------
 function openSettings(which) {
-  $('#settings').hidden = false; document.body.style.overflow = 'hidden'; renderHosts(); showLast(); showBaseOff(); $('#ver').textContent = APP_VERSION + (STUB ? ' (test mode)' : '');
+  $('#settings').hidden = false; document.body.style.overflow = 'hidden'; renderHosts(); showLast(); showBaseOff(); $('#ver').textContent = APP_VERSION + ' build ' + BUILD + (STUB ? ' (test mode)' : '');
   $('#settings').scrollTop = 0;
   if (which) { const d = $('#' + which); if (d) { d.open = true; d.scrollIntoView({ block: 'start' }); } }
 }
