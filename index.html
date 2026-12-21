@@ -264,7 +264,7 @@ pre#log,pre#prevLog{white-space:pre-wrap;font-size:11px;max-height:240px;overflo
     <details class="acc"><summary>Speech</summary><div class="body">
       <div class="field"><label for="modelSel">Speech model</label>
         <select id="modelSel"><option value="Xenova/whisper-tiny.en">Tiny: fastest (about 40 MB)</option><option value="Xenova/whisper-base.en">Base: more accurate, slower (about 80 MB)</option></select></div>
-      <div id="baseOffBox" hidden style="margin:0 0 12px"><p class="small" style="color:var(--warn);margin:0 0 8px">Base was switched off because the phone closed the app while it was loading. That can also happen if you leave the app during loading, so it is worth another try.</p><button id="btnBaseAgain" style="width:100%">Switch back to Base</button></div>
+      <div id="baseOffBox" hidden style="margin:0 0 12px"><p class="small" style="color:var(--warn);margin:0 0 8px">Base was switched off because the app was closed while it was working. That also happens when you simply leave the app or restart it, so it is worth another try.</p><button id="btnBaseAgain" style="width:100%">Switch back to Base</button></div>
       <div class="row2"><button id="btnLoad">Load saved model</button><button id="btnDownload">Download once…</button></div>
       <p class="small muted" id="modelStatus" role="status">Not loaded yet.</p>
       <div class="field"><label for="words">My words (names the app mishears). One per line: <code>Right word = how it was heard, other way</code></label><textarea id="words" rows="4" autocapitalize="off" spellcheck="false"></textarea></div>

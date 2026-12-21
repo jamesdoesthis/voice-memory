@@ -146,9 +146,9 @@ $('#btnFixSpeech').onclick = () => { if (loadState === 'missing') downloadModel(
 // ---- crash guard: if the phone shuts the app down (usually because it ran out of memory), the next start must not walk into the same wall ----
 const TINY = 'Xenova/whisper-tiny.en';
 const BOOTS = (() => { const now = Date.now(); let a = []; try { a = JSON.parse(lsGet('vm.boots', '[]')).filter((t) => now - t < 180000); } catch (e) {} a.push(now); lsSet('vm.boots', JSON.stringify(a)); return a.length; })();
-const died = (() => { try { return JSON.parse(lsGet('vm.working', 'null')); } catch (e) { return null; } })();
+const died = (() => { try { const d = JSON.parse(lsGet('vm.working', 'null')); return d && d.w === 2 ? d : null; } catch (e) { return null; } })();   // w:2 = written by this version; a leftover marker from the older, broader version is ignored
 let curWork = null;
-function working(what) { curWork = what || null; lsSet('vm.working', what && document.visibilityState !== 'hidden' ? JSON.stringify({ what, model: $('#modelSel').value, t: Date.now() }) : ''); }
+function working(what) { curWork = what || null; lsSet('vm.working', what && document.visibilityState !== 'hidden' ? JSON.stringify({ what, model: $('#modelSel').value, t: Date.now(), w: 2 }) : ''); }
 // switching to another app or locking the phone while speech loads is not a crash, so it must not count as one
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') lsSet('vm.working', ''); else if (curWork) working(curWork); });
 try { const sv = localStorage.getItem('vm.model'); if (sv && [...$('#modelSel').options].some((o) => o.value === sv)) $('#modelSel').value = sv; } catch (e) {}
@@ -301,7 +301,7 @@ async function startRec() {
   elapsedBase = 0; tRun = performance.now(); recording = true; paused = false; pauseNote = '';
   node.port.onmessage = (e) => { captured += e.data.length; segmenter.push(resampler.push(e.data)); };
   hookTrack(); await getWake();
-  working('work'); setPhase('recording'); renderLive();
+  setPhase('recording'); renderLive();   // not marked as busy here: only the model turning speech into text can crash the app, not you talking
   tick = setInterval(tickUI, 120); lastLvl = performance.now(); starting = false; log('recording started');
 }
 async function pauseRec(why) {
@@ -342,7 +342,7 @@ $('#pauseBtn').onclick = () => { if (paused) resumeRec(); else pauseRec(''); };
 
 // ---------- transcription queue ----------
 function submit(audio, speechSecs) {
-  const id = ++segId; inflight++;
+  const id = ++segId; inflight++; working('work');   // from now until the text comes back: if the phone kills the app in here, that is the model's doing
   segAudioSecs.set(id, audio.length / 16000); segSpeech.set(id, speechSecs);
   renderLive(); renderCapture(); worker.postMessage({ type: 'transcribe', id, audio }, [audio.buffer]); log('piece', id, 'sent:', (audio.length / 16000).toFixed(1), 's of audio');
 }
@@ -357,7 +357,7 @@ function renderLive() { // one running paragraph, however the recorder cut the a
 const NOISE = /^\s*[\[(].*[\])]\s*$/;
 const JUNK = /^\W*(?:thank you(?: so much| very much)?|thanks(?: for watching)?|you|bye(?:-bye)?|so|oh|uh|um|hmm+|mm+|yeah|yes|okay|ok)\W*$/i; // what Whisper makes up from a cough or a clunk
 function onResult(m) {
-  inflight = Math.max(0, inflight - 1); const secs = segAudioSecs.get(m.id) || 0; doneCount++; audioSecsDone += secs; computeMsDone += m.ms;
+  inflight = Math.max(0, inflight - 1); if (inflight === 0) working(''); const secs = segAudioSecs.get(m.id) || 0; doneCount++; audioSecsDone += secs; computeMsDone += m.ms;
   if (STUB && STUB_SAY.length) m = { ...m, text: STUB_SAY[(m.id - 1) % STUB_SAY.length] };
   let text = (m.text || '').replace(/\[[^\]]*\]|\([^)]*\)/g, ' ').replace(/\s+/g, ' ').trim();
   if (NOISE.test(m.text || '') || !text) text = '';
@@ -367,7 +367,7 @@ function onResult(m) {
   log('piece', m.id, 'done:', (m.ms / 1000).toFixed(1), 's for', secs.toFixed(1), 's audio →', JSON.stringify(text.slice(0, 80)));
   renderLive(); renderCapture(); if (!recording && inflight === 0 && app.dataset.phase === 'processing') afterTranscribe();
 }
-function segError(id, msg) { inflight = Math.max(0, inflight - 1); failed++; log('piece', id, 'FAILED:', msg); renderLive(); renderCapture(); if (!recording && inflight === 0 && app.dataset.phase === 'processing') afterTranscribe(); }
+function segError(id, msg) { inflight = Math.max(0, inflight - 1); if (inflight === 0) working(''); failed++; log('piece', id, 'FAILED:', msg); renderLive(); renderCapture(); if (!recording && inflight === 0 && app.dataset.phase === 'processing') afterTranscribe(); }
 function afterTranscribe() { // everything said has been turned into text: go straight to the review screen
   working('');
   const txt = joinPieces(transcript).trim();
