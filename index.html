@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="vm-version" content="13">
+<meta name="vm-version" content="14">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -46,7 +46,7 @@ textarea{resize:none;line-height:1.45;display:block}
 .notice button{min-height:36px;padding:6px 12px;font-size:14px}
 
 .view{display:none;flex:1;flex-direction:column;animation:in .25s ease}
-#app[data-view=capture] #vCapture,#app[data-view=review] #vReview,#app[data-view=sent] #vSent{display:flex}
+#app[data-view=capture] #vCapture,#app[data-view=review] #vReview{display:flex}
 @keyframes in{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
 h1.view-title{font-size:28px;line-height:1.15;margin:8px 0 12px;letter-spacing:-.02em;outline:none}
 
@@ -123,12 +123,6 @@ body.editing .bar{display:none}
 #btnDoneSay{min-height:34px;padding:2px 10px;font-size:16px;text-transform:none;letter-spacing:0;font-weight:600}
 
 /* ---- sent ---- */
-.sentwrap{flex:1;display:flex;flex-direction:column;justify-content:center;gap:12px;text-align:center;padding:12px 0}
-.sentwrap .big{width:84px;height:84px;border-radius:50%;margin:0 auto;display:flex;align-items:center;justify-content:center;background:#16213f;border:1px solid var(--line)}
-.sentwrap .big svg{width:40px;height:40px;color:var(--accent2)}
-.sentwrap .list{text-align:left;background:var(--card);border:1px solid var(--line);border-radius:18px;padding:6px 16px;margin:6px 0}
-.sentwrap .list div{padding:9px 0;border-top:1px solid var(--line);font-size:16px;display:flex;justify-content:space-between;gap:10px}
-.sentwrap .list div:first-child{border-top:0}.sentwrap .list em{font-style:normal;color:var(--muted);flex:none;font-size:14px}
 .stack{display:flex;flex-direction:column;gap:10px}.stack button{width:100%}
 .stack button.primary{min-height:56px;font-size:18px;border-radius:16px}
 
@@ -207,25 +201,6 @@ pre#log,pre#prevLog{white-space:pre-wrap;font-size:11px;max-height:240px;overflo
     </div>
   </section>
 
-  <!-- 3 · SENT -->
-  <section class="view" id="vSent" aria-label="Sent">
-    <div class="sentwrap">
-      <div class="big"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4z"/></svg></div>
-      <h1 class="view-title" id="sentTitle" tabindex="-1" style="margin:0">Sent to Shortcuts</h1>
-      <p class="muted" id="sentText" style="margin:0"></p>
-      <div class="list" id="sentList"></div>
-      <div class="stack" style="margin-top:8px">
-        <button class="primary" id="btnAllThere">Yes, they are all there</button>
-        <button id="btnNotThere">No, send them again</button>
-        <button class="ghost" id="btnBackReview">Back to review</button>
-      </div>
-      <details class="acc" style="text-align:left"><summary>Reminders did not open?</summary><div class="body">
-        <p>I cannot see inside Reminders, so I ask you. If Reminders did not open by itself, your shortcut needs its last step (see Settings, "Shortcut setup").</p>
-        <p><button id="btnOpenRem">Open Reminders</button></p>
-        <p class="tiny muted" id="remLink"></p>
-      </div></details>
-    </div>
-  </section>
 </div>
 
 <!-- SETTINGS -->
@@ -239,6 +214,9 @@ pre#log,pre#prevLog{white-space:pre-wrap;font-size:11px;max-height:240px;overflo
       <div class="field"><label for="scName">Shortcut name</label><input type="text" id="scName" value="Voice Memory Add" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false"></div>
       <button id="btnTest" style="width:100%">Test the shortcut</button>
       <p class="tiny muted">Creates a real test reminder for 2 minutes from now (and one with no time if that option is on). Delete them afterwards.</p>
+      <p class="small" id="lastSend" style="margin:16px 0 8px">Nothing sent yet.</p>
+      <div class="row2"><button id="btnResend" disabled>Send it again</button><button id="btnOpenRem">Open Reminders</button></div>
+      <p class="tiny muted">Reminders opens by itself at the end of every send, so the app never asks you. These two buttons are only for when something went wrong.</p>
     </div></details>
 
     <details class="acc" id="accShortcut"><summary>Shortcut setup</summary><div class="body">
@@ -252,6 +230,13 @@ pre#log,pre#prevLog{white-space:pre-wrap;font-size:11px;max-height:240px;overflo
             <li>Open the shortcut <code>Voice Memory Add</code>. After the last action (<i>End Repeat</i>), add <b>Open Any List</b> and pick <b>Voice Memory</b>. If your iPhone calls it <b>Open Smart List</b>, use that. If you find neither, add <b>Open App</b> and pick <b>Reminders</b>.</li>
           </ul></li>
         <li><b>Change 2, optional, for reminders without a time.</b> Open <code>Voice Memory Add One</code>. Wrap its "Add New Reminder" step in an <b>If</b>: <i>If</i> the <b>last item</b> of the split text <i>is</i> <code>none</code>, add the reminder with <b>no alert</b>. <i>Otherwise</i>, do what it does now. Then switch on "Also send reminders that have no time" above.</li>
+        <li><b>Change 3, optional, for real alarms.</b> When you say "set an alarm for 10 minutes", the app sends a line like <code>You said: set an alarm for 10 mins|alarm|2026-12-21 17:22</code>. Without this change it still arrives as a normal reminder that alerts you at that time. For a real alarm in the <b>Clock</b> app, open <code>Voice Memory Add One</code>:
+          <ul>
+            <li>Right after <b>Get Dates from Input</b>, add an <b>If</b>. Condition: <b>Shortcut Input</b> <i>contains</i> <code>|alarm|</code></li>
+            <li>Inside the <i>If</i>, add <b>Create Alarm</b>. Set its <b>time</b> to the dates (the same ones the reminder alert uses). Set its <b>label</b> to the <b>First Item</b> (the title). Leave Repeat on <i>Never</i>.</li>
+            <li>Drag the existing <b>Add New Reminder</b> down into the <i>Otherwise</i> part.</li>
+          </ul>
+          Alarms more than 24 hours away cannot be set in Clock, so those go in as normal reminders.</li>
         <li>Tap <b>Test the shortcut</b> above. Reminders should open with the test reminders.</li>
       </ol>
       <p><b>First time? Build the two shortcuts:</b></p>
@@ -279,6 +264,7 @@ pre#log,pre#prevLog{white-space:pre-wrap;font-size:11px;max-height:240px;overflo
     <details class="acc"><summary>Speech</summary><div class="body">
       <div class="field"><label for="modelSel">Speech model</label>
         <select id="modelSel"><option value="Xenova/whisper-tiny.en">Tiny: fastest (about 40 MB)</option><option value="Xenova/whisper-base.en">Base: more accurate, slower (about 80 MB)</option></select></div>
+      <div id="baseOffBox" hidden style="margin:0 0 12px"><p class="small" style="color:var(--warn);margin:0 0 8px">Base was switched off because the phone closed the app while it was loading. That can also happen if you leave the app during loading, so it is worth another try.</p><button id="btnBaseAgain" style="width:100%">Switch back to Base</button></div>
       <div class="row2"><button id="btnLoad">Load saved model</button><button id="btnDownload">Download once…</button></div>
       <p class="small muted" id="modelStatus" role="status">Not loaded yet.</p>
       <div class="field"><label for="words">My words (names the app mishears). One per line: <code>Right word = how it was heard, other way</code></label><textarea id="words" rows="4" autocapitalize="off" spellcheck="false"></textarea></div>

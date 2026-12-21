@@ -26,7 +26,7 @@ function mer(s) { return /^p/i.test(s) ? 'pm' : /^a/i.test(s) ? 'am' : null; }
 
 // ---------- time understanding ----------
 // Returns { found, spans, when, precision, confidence, alarmAt, reasons }
-export const RULES_VERSION = 13;
+export const RULES_VERSION = 14;
 export function parseWhen(text, now = new Date()) {
   let t = text.toLowerCase();
   const spans = [];
@@ -366,6 +366,41 @@ function contextOf(clause) {
 }
 
 let idCounter = 0;
+// ---------- "set an alarm for 10 mins": a real Clock alarm, titled with the person's own words ----------
+const ALARM_RE = /\b(?:set|make|create|start)\b(?:(?!remind)[^.!?]){0,28}?\b(?:alarm|timer)s?\b/;
+const ALARM_START = /^(?:(?:and|also|oh|so|then|maybe|ok|okay|alright|right|well|um|uh|please)[,\s]+)*(?:set|make|create|start)\b/;
+const WAKE_RE = /\bwake (?:me|us) (?:up )?(?:at|in|by|around)\b/;
+const HOURWORDS = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 };
+// turn how people say an alarm time ("for 10 mins", "a 10 minute timer", "for 6") into what parseWhen already understands
+function alarmTimeText(clause) {
+  let s = clause;
+  s = s.replace(/\b(?:an?\s+)?(\d+|an?|one|two|three|four|five|six|seven|eight|nine|ten|fifteen|twenty|thirty|forty[ -]five|forty|sixty)[- ](minute|min|hour|hr)s?[- ](?:timer|alarm)\b/i, 'timer in $1 $2s');
+  s = s.replace(/\b(?:for\s+|in\s+)?(\d+|an?|one|two|three|four|five|six)\s*(?:hours?|hrs?)\s*(?:and\s+)?(\d+)\s*(?:minutes?|mins?)\b/i, (m, h, mi) => ' in ' + ((/^\d+$/.test(h) ? +h : (HOURWORDS[h.toLowerCase()] || 0)) * 60 + +mi) + ' minutes');
+  s = s.replace(/\bfor\s+(?=(?:about\s+|around\s+|another\s+)?(?:an?|half an?|\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|forty[ -]five|forty|sixty)\s*(?:minutes?|mins?|hours?|hrs?)\b)/i, 'in ');
+  s = s.replace(/\bfor\s+(\d{1,2}(?::\d{2})?)\b(?!\s*(?:minutes?|mins?|hours?|hrs?|seconds?|days?))/i, 'at $1');
+  return s;
+}
+function ceilMinute(d) { const x = new Date(d.getTime()); if (x.getSeconds() || x.getMilliseconds()) { x.setSeconds(0, 0); x.setTime(x.getTime() + 60000); } return x; }   // a Clock alarm rings at :00, never early
+function spokenTitle(clause) {
+  let t = clause.replace(/[\s.!?,;:]+$/, '').replace(/^(?:(?:and|also|oh|so|then|maybe|ok|okay|alright|right|well|um|uh)[,\s]+)+/i, '').trim();
+  if (t.length > 1 && !/^I(?:['’\s]|$)/.test(t) && !/[A-Z]/.test(t[1])) t = t[0].toLowerCase() + t.slice(1);
+  return 'You said: ' + t;
+}
+// Clock alarms have a time of day but no date, so a real alarm only works within the next 24 hours
+export function realAlarm(i, now = Date.now()) {
+  if (!i || !i.isAlarm || !i.alarmAt) return false; const d = i.alarmAt.getTime() - now; return d > 0 && d <= 24 * 3600000;
+}
+function alarmItem(clause, now) {
+  const w = parseWhen(alarmTimeText(clause), now);
+  let at = w.found && w.when ? ceilMinute(w.when) : null;
+  const title = spokenTitle(clause);
+  return {
+    id: 'i' + (++idCounter), kind: 'task', category: 'Alarms', isAlarm: true, title, context: '', source: clause,
+    when: at, precision: w.precision, confidence: w.confidence, alarmAt: at, reasons: w.reasons || [],
+    needsTime: w.found && !at, needsConfirm: !!at && (w.confidence === 'confirm' || w.precision !== 'exact'), notifText: title,
+  };
+}
+
 export function extract(text, now = new Date()) {
   const items = []; const chat = [];
   const seen = new Set();
@@ -381,6 +416,11 @@ export function extract(text, now = new Date()) {
     const when = parseWhen(clause, now);
     const hasCue = TASK_CUE.some(re => re.test(lower));
     const isPast = PAST.test(lower) && !hasCue;
+    if (!PAST.test(lower) && (((hasCue || ALARM_START.test(lower)) && ALARM_RE.test(lower) && !/\bsmoke (?:alarm|detector)/.test(lower)) || WAKE_RE.test(lower))) {
+      const a = alarmItem(clause, now); const k = a.title.toLowerCase();
+      if (!seen.has(k)) { seen.add(k); items.push(a); }
+      continue;
+    }
     if ((!hasCue && !when.found) || isPast) { chat.push(clause); continue; }
     // a clear "in 5 minutes" with no action word is probably a mis-heard verb ("Intercheck the oven"): keep it as a card the person must confirm, never drop it silently
     let guess = false;
@@ -417,12 +457,13 @@ export function extract(text, now = new Date()) {
 function pad(n) { return String(n).padStart(2, '0'); }
 export function isoLocal(d) { return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()); }
 // One line per reminder:  title|YYYY-MM-DD HH:mm        (a reminder without a time is  title|none, only when opts.untimed is on)
+// A real Clock alarm is  title|alarm|YYYY-MM-DD HH:mm   (an old shortcut that only reads the first and last parts still makes a normal reminder from it)
 export function buildShortcutPayload(items, opts = {}) {
   const lines = [];
   for (const i of items) {
     const t = String(i.notifText || i.title || '').replace(/[|\r\n]+/g, ' ').replace(/\s{2,}/g, ' ').trim();
     if (!t) continue;
-    if (i.alarmAt) lines.push(t + '|' + isoLocal(i.alarmAt));
+    if (i.alarmAt) lines.push(t + (realAlarm(i, opts.now || Date.now()) ? '|alarm|' : '|') + isoLocal(i.alarmAt));
     else if (opts.untimed) lines.push(t + '|none');
   }
   return lines.join('\n');

@@ -2,8 +2,9 @@
 // The only possible outside request is the one-time speech-model download that you tap for.
 import * as R from './rules.js';   // read as a bundle so that an old rules.js shows a clear message instead of a blank page
 const { extract, buildShortcutPayload, buildShortcutURL, buildICS, fmtWhen, isoLocal, setBedtime, fixWords, parseWordList } = R;
+const realAlarm = (...a) => (typeof R.realAlarm === 'function' ? R.realAlarm(...a) : false);   // an old rules.js has none: then nothing is an alarm
 const joinPieces = R.joinPieces || ((p) => p.join(' '));
-const APP_VERSION = 13;
+const APP_VERSION = 14;
 
 const $ = (s, r = document) => r.querySelector(s);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
@@ -107,8 +108,9 @@ worker.onmessage = (e) => {
   if (m.type === 'host') noteHost(m.host, m.path);
   else if (m.type === 'progress') onProgress(m.data);
   else if (m.type === 'ready') {
-    modelReady = true; working(''); loadPct = 100;
-    setLoad('ready', 'Ready (loaded in ' + (m.loadMs / 1000).toFixed(1) + ' s)' + (m.stub ? ' [test mode]' : '')); log('model ready in', (m.loadMs / 1000).toFixed(1), 's');
+    modelReady = true; working(''); loadPct = 100; offerDownload = false;
+    if ($('#modelSel').value !== TINY) lsSet('vm.baseoff', ''); showBaseOff();
+    setLoad('ready', 'Ready: ' + ($('#modelSel').value === TINY ? 'Tiny' : 'Base') + ' model (loaded in ' + (m.loadMs / 1000).toFixed(1) + ' s)' + (m.stub ? ' [test mode]' : '')); log('model ready in', (m.loadMs / 1000).toFixed(1), 's');
     clearNotice('speech');
   } else if (m.type === 'result') onResult(m);
   else if (m.type === 'error') {
@@ -117,6 +119,7 @@ worker.onmessage = (e) => {
       working('');
       const notSaved = /not found locally|allowRemoteModels|local_files_only|Failed to fetch|404/i.test(m.message);
       setLoad(notSaved ? 'missing' : 'error', notSaved ? 'The speech file is not saved on this phone yet.' : 'Speech could not start: ' + m.message);
+      if (notSaved && offerDownload) { offerDownload = false; downloadModel(); }
     } else if (m.where === 'transcribe') segError(m.id, m.message);
   }
 };
@@ -144,19 +147,27 @@ $('#btnFixSpeech').onclick = () => { if (loadState === 'missing') downloadModel(
 const TINY = 'Xenova/whisper-tiny.en';
 const BOOTS = (() => { const now = Date.now(); let a = []; try { a = JSON.parse(lsGet('vm.boots', '[]')).filter((t) => now - t < 180000); } catch (e) {} a.push(now); lsSet('vm.boots', JSON.stringify(a)); return a.length; })();
 const died = (() => { try { return JSON.parse(lsGet('vm.working', 'null')); } catch (e) { return null; } })();
-function working(what) { lsSet('vm.working', what ? JSON.stringify({ what, model: $('#modelSel').value, t: Date.now() }) : ''); }
+let curWork = null;
+function working(what) { curWork = what || null; lsSet('vm.working', what && document.visibilityState !== 'hidden' ? JSON.stringify({ what, model: $('#modelSel').value, t: Date.now() }) : ''); }
+// switching to another app or locking the phone while speech loads is not a crash, so it must not count as one
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') lsSet('vm.working', ''); else if (curWork) working(curWork); });
 try { const sv = localStorage.getItem('vm.model'); if (sv && [...$('#modelSel').options].some((o) => o.value === sv)) $('#modelSel').value = sv; } catch (e) {}
-$('#modelSel').onchange = () => { lsSet('vm.model', $('#modelSel').value); loadModel(false); };
+let offerDownload = false;   // after you pick a model by hand: if its file is not on this phone, offer the one-time download right away
+$('#modelSel').onchange = () => { lsSet('vm.model', $('#modelSel').value); offerDownload = true; loadModel(false); };
 let autoLoad = true;
 if (died) log('THE LAST SESSION ENDED WITHOUT FINISHING, while:', died.what, '| model:', died.model, '| starts in 3 min:', BOOTS);
 if (died && died.model && died.model !== TINY && (died.what === 'load' || BOOTS >= 2)) {
-  $('#modelSel').value = TINY; lsSet('vm.model', TINY);
-  notice('The phone shut the app down while it was using the bigger Base speech model, so I switched back to the smaller Tiny one. You can try Base again in Settings, Speech.', 'warn');
+  $('#modelSel').value = TINY; lsSet('vm.model', TINY); lsSet('vm.baseoff', String(Date.now()));
+  notice('The phone shut the app down while it was using the bigger Base speech model, so I switched back to the smaller Tiny one. You can switch back in Settings, Speech, with one tap.', 'warn');
 }
 if (BOOTS >= 3 && died) { // opened 3 times in 3 minutes AND the last start died in the middle of loading or working: that is a crash loop (reopening 3 times in a row after an update is normal)
   autoLoad = false;
   notice('The app restarted ' + BOOTS + ' times in a few minutes, so speech is switched off for now. Your saved text is still here. Tap "Load speech" when you want to record. If it keeps restarting, open Settings, Help, Technical log and send me a screenshot.', 'warn');
 }
+
+const BASE = 'Xenova/whisper-base.en';
+function showBaseOff() { $('#baseOffBox').hidden = !(lsGet('vm.baseoff', '') && $('#modelSel').value === TINY); }
+$('#btnBaseAgain').onclick = () => { lsSet('vm.baseoff', ''); $('#modelSel').value = BASE; lsSet('vm.model', BASE); offerDownload = true; showBaseOff(); loadModel(false); };
 
 // ---------- audio helpers ----------
 class Resampler { // simple averaging down-sampler to 16 kHz
@@ -414,7 +425,7 @@ function loadSent() { try { const cut = Date.now() - 3 * 86400000; return JSON.p
 function wasSent(i, sent) { const al = i.alarmAt ? i.alarmAt.getTime() : 0; return sent.some((x) => x.k === normT(i.title) && (al === 0 ? x.a === 0 : x.a !== 0 && Math.abs(x.a - al) <= 20 * 60000)); }
 
 // ---------- review: the words, editable, and the reminders found in them ----------
-let cards = [], chatBits = [], analysedText = '', sentBatch = null;
+let cards = [], chatBits = [], analysedText = '';
 const visible = () => cards.filter((c) => !c.removed);
 const manualEdits = () => cards.some((c) => c.removed || c.edited || c.added);
 const toInput = (d) => isoLocal(d).replace(' ', 'T');
@@ -426,14 +437,16 @@ const fitAll = () => { fit($('#say')); for (const c of visible()) c.fit && c.fit
 function stateOf(c, sent, now) {
   if (c.title.trim().length < 2) return { k: 'title', msg: 'Type what to remember.' };
   if (wasSent(c, sent)) return { k: 'sent', msg: 'Already sent, so it will be skipped.' };
+  if (!c.alarmAt && c.isAlarm) return { k: 'alarmtime', msg: 'Pick the time for this alarm.' + ((c.reasons || [])[0] ? ' ' + cap(c.reasons[0]) + '.' : '') };
   if (!c.alarmAt) return untimedOn() ? { k: 'none-ok', msg: 'No time. It goes into your list without an alert.' } : { k: 'none', msg: 'No time yet, so this one will be skipped. Pick a time to get a reminder.' };
   if (c.alarmAt.getTime() <= now) return { k: 'past', msg: 'That time has already passed. Pick a new time.' };
   if ((c.needsConfirm || c.needsTime) && !c.timeSet && !c.confirmed) { const why = (c.reasons || [])[0] || 'I was not sure about it.'; return { k: 'check', msg: (/action word/.test(why) ? 'Check this one. ' : 'Check the time. ') + cap(why) }; }
+  if (c.isAlarm) return realAlarm(c, now) ? { k: 'ok', msg: 'Alarm in the Clock app: ' + fmtWhen(c.alarmAt) } : { k: 'ok', msg: 'That is more than a day away, and Clock alarms cannot be set that far ahead. It goes in as a reminder with an alert: ' + fmtWhen(c.alarmAt) };
   const lead = c.when && c.alarmAt && !c.timeSet ? Math.round((c.when.getTime() - c.alarmAt.getTime()) / 60000) : 0;   // say it out loud when the alert comes a little early
   const early = lead > 0 && !(c.reasons || []).some((r) => /^before bed/.test(r)) ? ' (' + lead + ' min before ' + c.when.toLocaleTimeString('en-AU', { hour: 'numeric', minute: '2-digit', hour12: true }).replace(/\s/g, ' ').toLowerCase() + ')' : '';
   return { k: 'ok', msg: 'Alert: ' + fmtWhen(c.alarmAt) + early + ((c.reasons || []).length && !c.timeSet ? ' · ' + c.reasons[0] : '') };
 }
-const BLOCKS = ['title', 'past', 'check'];
+const BLOCKS = ['title', 'past', 'check', 'alarmtime'];
 function quickTimes() {
   const now = new Date(); const out = [];
   const h1 = new Date(now.getTime() + 3600000); h1.setSeconds(0, 0); out.push(['In 1 hour', h1]);
@@ -466,7 +479,7 @@ function buildCard(c) {
   const d = el('div', 'rcard'); c.el = d;
   const t = el('textarea', 'ed-title'); t.rows = 1; t.value = c.title; t.placeholder = 'What to remember'; t.setAttribute('aria-label', 'What to remember'); t.enterKeyHint = 'done'; d.appendChild(t);
   c.fit = () => fit(t);
-  const row = el('div', 'whenrow'); const lab = el('label', '', 'Alert at'); row.appendChild(lab);
+  const row = el('div', 'whenrow'); const lab = el('label', '', c.isAlarm ? 'Alarm at' : 'Alert at'); row.appendChild(lab);
   const tm = el('input', 'ed-time'); tm.type = 'datetime-local'; tm.setAttribute('aria-label', 'When to alert you'); if (c.alarmAt) tm.value = toInput(c.alarmAt); row.appendChild(tm);
   if (untimedOn()) { const nb = el('button', 'notime', 'No time'); nb.onclick = () => { tm.value = ''; setTime(null); }; row.appendChild(nb); }
   d.appendChild(row);
@@ -514,7 +527,7 @@ function refreshAll() {
   else if (block) { msg = block === 1 ? '1 reminder needs a quick look first' : block + ' reminders need a quick look first'; warn = true; }
   else { const bits = []; if (ready) bits.push(ready + (ready === 1 ? ' reminder' : ' reminders') + ' ready'); if (skipNone) bits.push(skipNone + ' with no time will be skipped'); if (already) bits.push(already + ' already sent'); msg = bits.join(' · '); warn = !ready; }
   note.textContent = msg; note.classList.toggle('warn', warn);
-  const fresh = freshList(sent); $('#previewText').textContent = fresh.length ? buildShortcutPayload(fresh, { untimed: untimedOn() }) : '(nothing to send yet)'; $('#previewCount').textContent = fresh.length ? '(' + fresh.length + ')' : '';
+  const fresh = freshList(sent); $('#previewText').textContent = fresh.length ? buildShortcutPayload(fresh, { untimed: untimedOn(), now: Date.now() }) : '(nothing to send yet)'; $('#previewCount').textContent = fresh.length ? '(' + fresh.length + ')' : '';
   $('#btnICS').disabled = !vis.some((c) => c.alarmAt && c.title.trim());
 }
 function freshList(sent) { // what would go out right now: ready, not already sent, no twins in the same batch
@@ -527,7 +540,7 @@ function freshList(sent) { // what would go out right now: ready, not already se
 }
 function guide(c) { // take the person to the first reminder that needs a decision
   c.el.scrollIntoView({ block: 'center', behavior: 'smooth' }); c.el.classList.remove('flash'); void c.el.offsetWidth; c.el.classList.add('flash');
-  toast(c.state === 'title' ? 'Type what to remember, or remove it.' : c.state === 'past' ? 'Pick a new time, or remove it.' : 'Check the time, then tap "Looks right".');
+  toast(c.state === 'title' ? 'Type what to remember, or remove it.' : c.state === 'alarmtime' ? 'Pick the time for this alarm, or remove it.' : c.state === 'past' ? 'Pick a new time, or remove it.' : 'Check the time, then tap "Looks right".');
 }
 
 // the words box
@@ -545,7 +558,7 @@ function openReview(txt) {
 }
 const hasWork = () => $('#say').value.trim() || visible().length;
 function resetAll() {
-  transcript.length = 0; cards = []; chatBits = []; analysedText = ''; sentBatch = null; $('#say').value = ''; elapsedBase = 0; homeMsg = ''; failed = 0;
+  transcript.length = 0; cards = []; chatBits = []; analysedText = ''; $('#say').value = ''; elapsedBase = 0; homeMsg = ''; failed = 0;
   lsSet('vm.sess', ''); hideMicError(); renderLive(); renderCards(); updateRescan(); setPhase('home');
 }
 $('#btnAgain').onclick = async () => {
@@ -559,7 +572,7 @@ function setView(v) {
   app.dataset.view = v; document.body.classList.remove('editing'); $('#toast').hidden = true;
   if (v === 'review') fitAll();
   renderLive(); window.scrollTo(0, 0);
-  const h = v === 'review' ? $('#rvTitle') : v === 'sent' ? $('#sentTitle') : null; if (h) h.focus({ preventScroll: true });
+  const h = v === 'review' ? $('#rvTitle') : null; if (h) h.focus({ preventScroll: true });
   saveSessSoon();
 }
 document.addEventListener('focusin', (e) => { if (e.target.closest && e.target.closest('#vReview') && e.target.matches('textarea,input')) { document.body.classList.add('editing'); $('#btnDoneSay').hidden = e.target.id !== 'say'; } });
@@ -569,7 +582,7 @@ document.addEventListener('pointerdown', (e) => { const a = document.activeEleme
 document.addEventListener('focusout', () => setTimeout(() => { const a = document.activeElement; if (!(a && a.matches && a.matches('textarea,input') && a.closest('#vReview'))) { document.body.classList.remove('editing'); $('#btnDoneSay').hidden = true; } }, 80));
 
 // ---------- your work survives a restart (text only, kept on this phone, removed once you confirm) ----------
-const CARD_KEYS = ['title', 'notifText', 'category', 'kind', 'context', 'source', 'precision', 'confidence', 'reasons', 'needsTime', 'needsConfirm', 'edited', 'added', 'timeSet', 'confirmed'];
+const CARD_KEYS = ['title', 'notifText', 'category', 'kind', 'context', 'source', 'precision', 'confidence', 'reasons', 'needsTime', 'needsConfirm', 'edited', 'added', 'timeSet', 'confirmed', 'isAlarm'];
 let sessT = null; const saveSessSoon = () => { clearTimeout(sessT); sessT = setTimeout(saveSess, 300); };
 function saveSess() {
   try {
@@ -578,7 +591,7 @@ function saveSess() {
     if (v === 'capture' && !midRec) { lsSet('vm.sess', ''); return; }
     if (midRec && !transcript.length) return;
     if (v === 'review' && !$('#say').value.trim() && !visible().length) { lsSet('vm.sess', ''); return; }
-    const o = { t: Date.now(), v, pieces: transcript.slice(), say: $('#say').value, analysed: analysedText, chat: chatBits, batch: sentBatch,
+    const o = { t: Date.now(), v, pieces: transcript.slice(), say: $('#say').value, analysed: analysedText, chat: chatBits,
       cards: visible().map((c) => { const x = {}; for (const k of CARD_KEYS) x[k] = c[k]; x.when = c.when ? c.when.getTime() : null; x.alarmAt = c.alarmAt ? c.alarmAt.getTime() : null; return x; }) };
     lsSet('vm.sess', JSON.stringify(o));
   } catch (e) {}
@@ -592,23 +605,21 @@ function restoreSess() {
     transcript.push(...o.pieces); openReview(joinPieces(o.pieces));
     notice('The app closed while you were recording. This is the part I had already turned into text.', 'warn'); return true;
   }
-  if (o.v !== 'review' && o.v !== 'sent') return false;
-  $('#say').value = o.say || ''; analysedText = o.analysed || ''; chatBits = o.chat || []; sentBatch = o.batch || null;
+  if (o.v !== 'review') return false;   // an older version could leave a 'sent' screen behind: there is none any more, so start clean
+  $('#say').value = o.say || ''; analysedText = o.analysed || ''; chatBits = o.chat || [];
   cards = (o.cards || []).map((x) => ({ ...x, when: x.when ? new Date(x.when) : null, alarmAt: x.alarmAt ? new Date(x.alarmAt) : null, removed: false }));
   if (!$('#say').value.trim() && !cards.length) return false;
   renderCards(); updateRescan();
-  if (o.v === 'sent' && sentBatch) { buildSentView(); setView('sent'); }
-  else { setView('review'); notice('Your unsent work from ' + ago + ' ago is back.', 'good', { id: 'restored', actions: [{ label: 'Keep it' }, { label: 'Clear it', fn: () => { resetAll(); setView('capture'); } }] }); }
+  { setView('review'); notice('Your unsent work from ' + ago + ' ago is back.', 'good', { id: 'restored', actions: [{ label: 'Keep it' }, { label: 'Clear it', fn: () => { resetAll(); setView('capture'); } }] }); }
   log('restored the last session:', cards.length, 'reminder(s), screen:', o.v);
   return true;
 }
 
-// ---------- send to Shortcuts, then ask honestly whether it worked ----------
+// ---------- send to Shortcuts (no question afterwards: Reminders opening is the proof) ----------
 let sendLock = false;
 function launchShortcut(items, opts) { // iOS gives a web page no answer from Shortcuts, so this only hands the text over
   const url = buildShortcutURL(items, scName(), opts || {});
-  const keep = el('a', '', 'Open Shortcuts again'); keep.href = url; const holder = $('#remLink'); holder.innerHTML = ''; holder.appendChild(keep);
-  log('opening the shortcut "' + scName() + '" with', items.length, 'reminder(s)');
+  log('opening the shortcut "' + scName() + '" with', items.length, 'item(s)');
   const a = el('a'); a.href = url; a.style.cssText = 'position:fixed;left:-9999px;top:0;width:1px;height:1px'; document.body.appendChild(a); a.click(); setTimeout(() => a.remove(), 1500);
 }
 function onSend() {
@@ -620,32 +631,30 @@ function onSend() {
   const stamp = Date.now();
   for (const c of fresh) sent.push({ k: normT(c.title), a: c.alarmAt ? c.alarmAt.getTime() : 0, t: stamp });
   lsSet('vm.sent', JSON.stringify(sent));
-  sentBatch = { t: stamp, items: fresh.map((c) => ({ title: c.title.trim(), at: c.alarmAt ? c.alarmAt.getTime() : null })) };
-  const items = fresh.map((c) => ({ title: c.title.trim(), notifText: (c.notifText || c.title).trim(), alarmAt: c.alarmAt }));
-  buildSentView(); setView('sent'); saveSess();       // saved before leaving, so coming back (or a restart) finds this screen
-  launchShortcut(items, { untimed: untimedOn() });
+  const items = fresh.map((c) => ({ title: c.title.trim(), notifText: (c.notifText || c.title).trim(), alarmAt: c.alarmAt, isAlarm: !!c.isAlarm }));
+  lsSet('vm.last', JSON.stringify({ t: stamp, items: items.map((i) => ({ title: i.title, notifText: i.notifText, at: i.alarmAt ? i.alarmAt.getTime() : null, isAlarm: !!i.isAlarm })) }));
+  resetAll(); setView('capture');      // straight back to a clean screen that is ready to record: Reminders opening is the proof it worked
+  launchShortcut(items, { untimed: untimedOn(), now: stamp });
 }
-function buildSentView() {
-  const b = sentBatch; if (!b) return; const n = b.items.length;
-  $('#sentTitle').textContent = n === 1 ? '1 reminder sent' : n + ' reminders sent';
-  $('#sentText').textContent = 'Shortcuts should open, add ' + (n === 1 ? 'it' : 'them') + ', then open Reminders. When you are back here, tell me if ' + (n === 1 ? 'it arrived' : 'they all arrived') + '. I cannot see inside Reminders myself.';
-  const box = $('#sentList'); box.innerHTML = '';
-  for (const i of b.items) { const r = el('div'); r.appendChild(el('span', '', i.title)); r.appendChild(el('em', '', i.at ? fmtWhen(new Date(i.at)) : 'no alert')); box.appendChild(r); }
-  $('#btnAllThere').textContent = n === 1 ? 'Yes, it is there' : 'Yes, they are all there'; $('#btnNotThere').textContent = n === 1 ? 'No, send it again' : 'No, send them again';
+// the only safety net: Settings can send the last batch once more (for when something went wrong, never asked by default)
+const lastBatch = () => { try { return JSON.parse(lsGet('vm.last', 'null')); } catch (e) { return null; } };
+function showLast() {
+  const b = lastBatch(), box = $('#lastSend'), btn = $('#btnResend');
+  if (!b || !b.items || !b.items.length) { box.textContent = 'Nothing sent yet.'; btn.disabled = true; return; }
+  const n = b.items.length, at = new Date(b.t).toLocaleTimeString('en-AU', { hour: 'numeric', minute: '2-digit', hour12: true }).replace(/\s/g, ' ').toLowerCase();
+  box.textContent = 'Last send, ' + at + ': ' + b.items.map((i) => i.title).join('; '); btn.disabled = false; btn.textContent = n === 1 ? 'Send it again' : 'Send these ' + n + ' again';
 }
-$('#btnSend').onclick = onSend;
-$('#btnAllThere').onclick = () => { resetAll(); setView('capture'); toast('Done. Ready for the next one.'); };
-$('#btnNotThere').onclick = () => { // forget this batch so it can go again, and take the person to the fix
-  if (sentBatch) { const keep = loadSent().filter((x) => x.t !== sentBatch.t); lsSet('vm.sent', JSON.stringify(keep)); sentBatch = null; }
-  setView('review'); renderCards(); toast('Nothing was marked as sent. Check Settings, Shortcut setup, then send again.');
-  if (lsGet('vm.scok', '') !== '1') openSettings('accShortcut');
+$('#btnResend').onclick = async () => {
+  const b = lastBatch(); if (!b || !b.items || !b.items.length) return; const n = b.items.length;
+  if (!(await ask(n === 1 ? 'Send it again?' : 'Send these ' + n + ' again?', 'Only do this if they did not reach Reminders or Clock. If they are already there you will get doubles.', 'Send again', 'Cancel'))) return;
+  const items = b.items.map((i) => ({ title: i.title, notifText: i.notifText || i.title, alarmAt: i.at ? new Date(i.at) : null, isAlarm: !!i.isAlarm }));
+  closeSettings(); resetAll(); setView('capture'); launchShortcut(items, { untimed: untimedOn(), now: Date.now() });
 };
-$('#btnBackReview').onclick = () => { setView('review'); renderCards(); };
 $('#btnOpenRem').onclick = () => { log('trying to open Reminders directly'); location.href = 'x-apple-reminderkit://'; };
-
+$('#btnSend').onclick = onSend;
 // ---------- settings sheet ----------
 function openSettings(which) {
-  $('#settings').hidden = false; document.body.style.overflow = 'hidden'; renderHosts(); $('#ver').textContent = APP_VERSION + (STUB ? ' (test mode)' : '');
+  $('#settings').hidden = false; document.body.style.overflow = 'hidden'; renderHosts(); showLast(); showBaseOff(); $('#ver').textContent = APP_VERSION + (STUB ? ' (test mode)' : '');
   $('#settings').scrollTop = 0;
   if (which) { const d = $('#' + which); if (d) { d.open = true; d.scrollIntoView({ block: 'start' }); } }
 }
@@ -717,4 +726,4 @@ function boot() {
   renderCapture(); renderSetup(); checkTest();
 }
 boot();
-window.__vm = { extract, analyse, get ready() { return modelReady; }, get transcript() { return transcript; }, get inflight() { return inflight; }, get items() { return visible(); }, get view() { return app.dataset.view; }, get phase() { return app.dataset.phase; }, get sentBatch() { return sentBatch; }, endTrack() { const t = stream && stream.getAudioTracks()[0]; if (t && t.onended) t.onended(); } };
+window.__vm = { extract, analyse, get ready() { return modelReady; }, get transcript() { return transcript; }, get inflight() { return inflight; }, get items() { return visible(); }, get view() { return app.dataset.view; }, get phase() { return app.dataset.phase; }, get last() { return lastBatch(); }, endTrack() { const t = stream && stream.getAudioTracks()[0]; if (t && t.onended) t.onended(); } };
