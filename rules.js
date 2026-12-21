@@ -218,6 +218,7 @@ const TASK_CUE = [
   /\b(going to|gonna)\b/, /\bwe'?ll\b|\bi'?ll\b/, /\b(?:we|i) will(?! be\b)/, /\b(can|could|will) you\b/, /\bplease\b/, /\bbetter\b/,
   /^(?:and |also |oh |so |then |maybe |ok |okay )*(call|ring|phone|email|text|message|pay|book|buy|get|fix|move|clean|bring|take|send|check|order|cancel|renew|ask|organi[sz]e|schedule|pick|drop|collect|return|water|feed|wash|pack|charge|print|post|submit|sign|reply|follow|arrange|confirm|change|replace|sort|find|grab|lock|put|set|prepare|cook|bake|tidy|empty|mow|vacuum|stop|be|meet|leave|arrive|go|head|come|walk|drive|visit|see|wait|start|finish|do|have|keep|let|use|try|look|read|watch|write|plan|talk|speak)\b/,
 ];
+const REL_SOON = /\b(?:in|within)\s+(?:the\s+next\s+|about\s+|around\s+|another\s+)?(?:an?|\d+|one|two|three|four|five|six|seven|eight|nine|ten|fifteen|twenty|thirty|forty|forty[- ]five|sixty|half an?)\s*(?:minutes?|mins?|hours?|hrs?)\b/;
 const PAST = /\b(yesterday|last (?:night|week|month|year)|ago|was|were|went|had|did|already)\b/;
 const FILLER_START = /^(?:(?:and|so|well|okay|ok|also|oh|um|uh|like|maybe|perhaps|probably|actually|just|yeah|yep|right|then|but|plus|anyway|by the way|oh and|i think|i guess|i suppose|i reckon|i believe|i feel like|i was thinking|we think|we should probably|i should probably)\s*,?\s+)+/i;
 const CUE_STRIP = [
@@ -381,7 +382,11 @@ export function extract(text, now = new Date()) {
     const hasCue = TASK_CUE.some(re => re.test(lower));
     const isPast = PAST.test(lower) && !hasCue;
     if ((!hasCue && !when.found) || isPast) { chat.push(clause); continue; }
-    if (!hasCue && when.found && !/\b(coming|arriv|visit|dinner|lunch|meeting|appointment|booking|party|birthday|flight|game|class|pick|drop|call|interview|dentist|doctor|due|deadline|guests?|be at|be there|leave|meet|arrive|start|finish|go|going|head|heading|fly|flying|drive|driving|travel|home|back|check ?in|check ?out|depart|return|land|stay)\b/.test(lower)) { chat.push(clause); continue; }
+    // a clear "in 5 minutes" with no action word is probably a mis-heard verb ("Intercheck the oven"): keep it as a card the person must confirm, never drop it silently
+    let guess = false;
+    if (!hasCue && when.found && !/\b(coming|arriv|visit|dinner|lunch|meeting|appointment|booking|party|birthday|flight|game|class|pick|drop|call|interview|dentist|doctor|due|deadline|guests?|be at|be there|leave|meet|arrive|start|finish|go|going|head|heading|fly|flying|drive|driving|travel|home|back|check ?in|check ?out|depart|return|land|stay)\b/.test(lower)) {
+      if (REL_SOON.test(lower) && clause.trim().split(/\s+/).length >= 4) guess = true; else { chat.push(clause); continue; }
+    }
     // a clause that starts like a question or a half-finished thought ("where I need to...") is chat, never a to-do
     if (!when.found && /^(?:where|when|what|how|why|who|which)\b/i.test(clause.replace(FILLER_START, ''))) { chat.push(clause); continue; }
     const title = cleanTitle(clause, when.spans);
@@ -396,7 +401,8 @@ export function extract(text, now = new Date()) {
     const key = title.toLowerCase(); if (seen.has(key)) continue; seen.add(key);
     const context = contextOf(clause);
     if (kind === 'idea' || kind === 'note') { when.alarmAt = null; }
-    const needsConfirm = when.found && (when.confidence === 'confirm' || when.precision !== 'exact');
+    const needsConfirm = when.found && (guess || when.confidence === 'confirm' || when.precision !== 'exact');
+    if (guess) when.reasons = ["I could not find a clear action word, so make sure the words are right"].concat(when.reasons || []);
     items.push({
       id: 'i' + (++idCounter), kind, category, title, context, source: clause,
       when: when.found ? when.when : null, precision: when.precision, confidence: when.confidence, alarmAt: when.alarmAt, reasons: when.reasons,

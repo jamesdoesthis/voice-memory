@@ -428,7 +428,7 @@ function stateOf(c, sent, now) {
   if (wasSent(c, sent)) return { k: 'sent', msg: 'Already sent, so it will be skipped.' };
   if (!c.alarmAt) return untimedOn() ? { k: 'none-ok', msg: 'No time. It goes into your list without an alert.' } : { k: 'none', msg: 'No time yet, so this one will be skipped. Pick a time to get a reminder.' };
   if (c.alarmAt.getTime() <= now) return { k: 'past', msg: 'That time has already passed. Pick a new time.' };
-  if ((c.needsConfirm || c.needsTime) && !c.timeSet && !c.confirmed) return { k: 'check', msg: 'Check the time. ' + cap((c.reasons || [])[0] || 'I was not sure about it.') };
+  if ((c.needsConfirm || c.needsTime) && !c.timeSet && !c.confirmed) { const why = (c.reasons || [])[0] || 'I was not sure about it.'; return { k: 'check', msg: (/action word/.test(why) ? 'Check this one. ' : 'Check the time. ') + cap(why) }; }
   const lead = c.when && c.alarmAt && !c.timeSet ? Math.round((c.when.getTime() - c.alarmAt.getTime()) / 60000) : 0;   // say it out loud when the alert comes a little early
   const early = lead > 0 && !(c.reasons || []).some((r) => /^before bed/.test(r)) ? ' (' + lead + ' min before ' + c.when.toLocaleTimeString('en-AU', { hour: 'numeric', minute: '2-digit', hour12: true }).replace(/\s/g, ' ').toLowerCase() + ')' : '';
   return { k: 'ok', msg: 'Alert: ' + fmtWhen(c.alarmAt) + early + ((c.reasons || []).length && !c.timeSet ? ' · ' + c.reasons[0] : '') };
